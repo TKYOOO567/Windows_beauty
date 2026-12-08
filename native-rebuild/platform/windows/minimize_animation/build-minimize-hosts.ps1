@@ -24,8 +24,22 @@ foreach ($bits in $bitsList) {
     $machine = if ($bits -eq '32') { 'x86' } else { 'x64' }
     $testing = if ($IncludeVerification) { 'ON' } else { 'OFF' }
     $targets = if ($IncludeVerification) { 'LumeMinimizeHost lume-minimize-animation-runtime-test' } else { 'LumeMinimizeHost' }
-    $command = '""{0}" {1} >nul && set "VSLANG=1033" && cmake -S "{2}" -B "{3}" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl -DBUILD_TESTING={4} && cmake --build "{3}" --target {5} --parallel 2"' -f $vcvars,$machine,$source,$build,$testing,$targets
-    & $env:COMSPEC /d /s /c $command *> $buildLog
+    # Run the developer environment setup and both CMake calls in one batch.
+    # This keeps paths with spaces intact when invoked from PowerShell 7.
+    $command = Join-Path $output "minimize-host-build-$bits.cmd"
+    $env:LUME_MINIMIZE_VCVARS = $vcvars
+    $env:LUME_MINIMIZE_SOURCE = $source
+    $env:LUME_MINIMIZE_BUILD = $build
+    @(
+        '@echo off'
+        ('call "%LUME_MINIMIZE_VCVARS%" {0} >nul' -f $machine)
+        'if errorlevel 1 exit /b %errorlevel%'
+        'set "VSLANG=1033"'
+        ('cmake -S "%LUME_MINIMIZE_SOURCE%" -B "%LUME_MINIMIZE_BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl -DBUILD_TESTING={0}' -f $testing)
+        'if errorlevel 1 exit /b %errorlevel%'
+        ('cmake --build "%LUME_MINIMIZE_BUILD%" --target {0} --parallel 2' -f $targets)
+    ) | Set-Content -LiteralPath $command -Encoding Ascii
+    & $command *> $buildLog
     if ($LASTEXITCODE -ne 0) {
         Get-Content -LiteralPath $buildLog -Tail 50
         throw "Minimize animation $bits-bit build failed. Full log: $buildLog"
