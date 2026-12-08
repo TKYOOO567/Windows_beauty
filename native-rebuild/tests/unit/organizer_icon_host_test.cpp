@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
@@ -188,6 +189,15 @@ void VerifyShortcutPixels(const std::wstring& target,const std::wstring& fixture
         "unavailable Shell factory falls back to the shortcut custom icon without an arrow");
     Check(fallbackTarget&&fallbackTarget->pixels==expected->pixels,
         "shortcut without an explicit icon falls back to its target without launching or resolving it");
+    const auto framedFolder=files.directory/L"shell-opaque-folder";
+    std::filesystem::create_directory(framedFolder);
+    const auto cleanFolder=unavailableShell.Read(framedFolder.wstring(),cancelled,131);
+    Check(cleanFolder&&cleanFolder->pixels.front()==0&&cleanFolder->pixels.back()==0,
+        "a folder at Launchpad's icon request size retries an alpha-preserving thumbnail");
+    const auto middlePixel=cleanFolder->pixels[(cleanFolder->height/2)*cleanFolder->width+cleanFolder->width/2];
+    Check(middlePixel==0xff000000&&std::any_of(cleanFolder->pixels.begin(),cleanFolder->pixels.end(),[](auto pixel){
+        return ((pixel>>16)&255)>200&&((pixel>>8)&255)>150&&(pixel&255)<120;
+    }),"choosing a clean thumbnail preserves black and colored pixels inside the folder artwork");
     const auto folder=extractor.Read(files.directory.wstring(),cancelled,88);
     if(!folder) {
         Com<IShellItemImageFactory> image;HBITMAP bitmap=nullptr;

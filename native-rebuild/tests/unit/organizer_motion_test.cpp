@@ -165,6 +165,49 @@ void WrappedNames(){
         HitOrganizer(420,392,collection,first.x+first.width/2,first.y+first.height-4).kind==OrganizerHit::Kind::Item,
         "the wrapped label is part of the item hit target");
 }
+void DesktopTabGrid(){
+    using lume::organizer::DesktopRole;
+    constexpr float width=342.f,height=397.f;
+    auto files=Collection();
+    files.desktopRole=DesktopRole::Files;
+    files.iconScale=101;
+    files.iconSpacing=11;
+    auto applications=files;
+    applications.desktopRole=DesktopRole::Applications;
+    applications.items.resize(1);
+    applications.items.front().name="DeskBox";
+    OrganizerViewState view;
+    view.tabs={L"桌面",L"文件"};
+    const auto desktop=LayoutOrganizer(width,height,applications,view);
+    view.activeTab=1;
+    const auto fileGrid=LayoutOrganizer(width,height,files,view);
+    Check(desktop.cells.size()==1&&Same(desktop.cells.front().bounds,fileGrid.cells.front().bounds),
+        "a single desktop application starts in the same first column as the files tab");
+    const auto first=desktop.cells.front().bounds;
+    view.activeTab=0;
+    Check(HitOrganizer(width,height,applications,first.x+first.width/2,first.y+first.height/2,view).kind==OrganizerHit::Kind::Item&&
+        HitOrganizer(width,height,applications,width/2,first.y+first.height/2,view).kind==OrganizerHit::Kind::None,
+        "the desktop application's hit area follows the first column");
+
+    view.activeTab=1;
+    view.filtered=view.searchOpen=true;
+    view.visible={7};
+    const auto filtered=LayoutOrganizer(width,height,files,view);
+    Check(filtered.cells.size()==1&&filtered.cells.front().index==7&&Near(filtered.cells.front().bounds.x,first.x),
+        "filtering the files tab retains the first column and the item's identity");
+    view.filtered=view.searchOpen=false;
+    for(auto index=files.items.size();index>0;--index)view.order.push_back(index-1);
+    const auto reordered=LayoutOrganizer(width,height,files,view);
+    Check(reordered.cells.size()==files.items.size()&&reordered.cells.front().index==view.order[0]&&
+        reordered.cells[1].index==view.order[1]&&
+        Same(reordered.cells.front().bounds,fileGrid.cells.front().bounds)&&Same(reordered.cells[1].bounds,fileGrid.cells[1].bounds),
+        "the reorder preview uses the same columns in the requested order");
+
+    applications.desktopRole=DesktopRole::None;
+    const auto manual=LayoutOrganizer(width,height,applications);
+    Check(Near(manual.cells.front().bounds.x+manual.cells.front().bounds.width/2,width/2),
+        "a manually created single-item collection retains its centered grid");
+}
 void IconSpacingAndNameVisibility(){
     auto collection=Collection();
     collection.iconScale=100;
@@ -806,7 +849,7 @@ int main(int argc,char** argv){
         "BMP compositing respects premultiplied transparent, half-alpha and opaque BGRA pixels");
     LayoutAndSelection();
     PointerAndDrag();SpringsAndIdentity();HoverAndReduced();ExternalArrival();HoverEdges();Pixels();TabStrip();WrappedNames();
-    IconSpacingAndNameVisibility();CollapsedHeader();AccentMarkers();
+    DesktopTabGrid();IconSpacingAndNameVisibility();CollapsedHeader();AccentMarkers();
     Check(VerifyOrganizerViewport(),"existing viewport pixels and hit tests pass without motion");
     if(capture)CaptureVisuals(std::filesystem::u8path(argv[2]));
     CoUninitialize();std::cout<<"PASS organizer motion, direct drag, interruption, settle, identity and real canvas pixels\n";

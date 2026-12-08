@@ -164,8 +164,11 @@ OrganizerLayout LayoutOrganizer(float width,float height,const organizer::Collec
     const float cellHeight=list?std::max(42.f,42.f*iconScale):
         collection.showNames?GridNameTop(iconScale)+GridNameHeight+3:44.f*iconScale;
     const float gap=static_cast<float>(collection.iconSpacing)*(list?.5f:1.f);
-    const std::size_t columns=list?1:std::max<std::size_t>(1,std::min<std::size_t>(indices.size(),
-        static_cast<std::size_t>(std::max(1.f,std::floor((result.viewport.width+gap)/(cellWidth+gap))))));
+    const auto capacity=list?1u:
+        static_cast<std::size_t>(std::max(1.f,std::floor((result.viewport.width+gap)/(cellWidth+gap))));
+    // Both automatic desktop tabs share the full grid, including when a tab has one item.
+    const auto columns=collection.desktopRole==organizer::DesktopRole::None?
+        std::min(capacity,std::max<std::size_t>(1,indices.size())):capacity;
     const auto rows=(indices.size()+columns-1)/columns;
     const float contentHeight=rows?static_cast<float>(rows)*(cellHeight+gap)-gap:0;
     result.maxScroll=std::max(0.f,contentHeight+6-result.viewport.height);

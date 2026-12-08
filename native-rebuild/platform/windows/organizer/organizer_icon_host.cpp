@@ -48,22 +48,9 @@ bool CopyPixels(IWICImagingFactory* factory,IWICBitmapSource* source,Message& me
     if(!visible)return false;
     message.width=width;message.height=height;return true;
 }
-bool ShellImage(IWICImagingFactory* factory,const wchar_t* path,Message& message) {
-#ifdef LUME_ICON_TEST_FIXTURE
-    // Exercise the native resource/target fallbacks without changing Shell
-    // registrations or the user's shortcuts.
-    if(std::wstring_view(path).find(L"shell-unavailable")!=std::wstring_view::npos)return false;
-#endif
-    Com<IShellItemImageFactory> image;Com<IWICBitmap> source;Bitmap bitmap;
-    const auto attributes=GetFileAttributesW(path);
-    const bool folder=attributes!=INVALID_FILE_ATTRIBUTES&&(attributes&FILE_ATTRIBUTE_DIRECTORY);
-    const auto flags=folder?SIIGBF_RESIZETOFIT:SIIGBF_ICONONLY;
-    // Match the original organizer: the shell item owns custom shortcut icon
-    // indexes and folder artwork. SHGFI_ICON bakes in a shortcut arrow and
-    // returns the system large-icon metric, which is too small for 44 DIP.
-    if(FAILED(SHCreateItemFromParsingName(path,nullptr,IID_PPV_ARGS(image.Put())))||
-        FAILED(image->GetImage({static_cast<LONG>(message.requestedSide),
-            static_cast<LONG>(message.requestedSide)},flags,&bitmap.value))||!bitmap.value)return false;
+bool ReadShellBitmap(IWICImagingFactory* factory,IShellItemImageFactory* image,LONG side,SIIGBF flags,Message& message) {
+    Com<IWICBitmap> source;Bitmap bitmap;
+    if(FAILED(image->GetImage({side,side},flags,&bitmap.value))||!bitmap.value)return false;
     if(SUCCEEDED(factory->CreateBitmapFromHBITMAP(bitmap.value,nullptr,
         WICBitmapUsePremultipliedAlpha,source.Put()))&&CopyPixels(factory,source.value,message))return true;
     // Some folder thumbnail providers return straight-alpha pixels. Keep the
@@ -72,6 +59,74 @@ bool ShellImage(IWICImagingFactory* factory,const wchar_t* path,Message& message
     Com<IWICBitmap> straightAlpha;
     return SUCCEEDED(factory->CreateBitmapFromHBITMAP(bitmap.value,nullptr,
         WICBitmapUseAlpha,straightAlpha.Put()))&&CopyPixels(factory,straightAlpha.value,message);
+}
+bool HasOpaqueBlackFolderFrame(const Message& message) {
+    static constexpr std::uint32_t black=0xff000000;
+    const auto width=message.width,height=message.height;
+    const auto* pixels=message.pixels;
+    const auto count=static_cast<std::size_t>(width)*height;
+    if(width<3||height<3||pixels[0]!=black||pixels[width-1]!=black||
+       pixels[count-width]!=black||pixels[count-1]!=black)return false;
+    const auto opaque=[](std::uint32_t pixel){return (pixel>>24)==255;};
+    if(!std::all_of(pixels,pixels+count,opaque))return false;
+    unsigned edgeBlack=0;
+    for(unsigned x=0;x<width;++x){
+        edgeBlack+=pixels[x]==black;
+        edgeBlack+=pixels[count-width+x]==black;
+    }
+    for(unsigned y=1;y+1<height;++y){
+        edgeBlack+=pixels[y*width]==black;
+        edgeBlack+=pixels[y*width+width-1]==black;
+    }
+    return edgeBlack*4>=3*(2*width+2*height-4)&&
+        std::any_of(pixels,pixels+count,[](std::uint32_t pixel){return pixel!=black;});
+}
+bool ReadFolderIcon(IWICImagingFactory* factory,const wchar_t* path,Message& message) {
+    SHFILEINFOW info{};
+    if(!SHGetFileInfoW(path,0,&info,sizeof(info),SHGFI_ICON|SHGFI_LARGEICON)||!info.hIcon)return false;
+    Icon icon{info.hIcon};Com<IWICBitmap> source;
+    return SUCCEEDED(factory->CreateBitmapFromHICON(icon.value,source.Put()))&&CopyPixels(factory,source.value,message);
+}
+#ifdef LUME_ICON_TEST_FIXTURE
+bool FolderThumbnailFixture(unsigned side,Message& message) {
+    message.width=message.height=side;
+    for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
+        const bool artwork=x>=side/6&&y>=side/6&&x<side*5/6&&y<side*5/6;
+        const bool blackArtwork=x>side/3&&x<side*2/3&&y>side/3&&y<side*2/3;
+        message.pixels[y*side+x]=artwork?(blackArtwork?0xff000000:0xffffd050):side>96?0xff000000:0;
+    }
+    return true;
+}
+#endif
+bool ShellImage(IWICImagingFactory* factory,const wchar_t* path,Message& message) {
+#ifdef LUME_ICON_TEST_FIXTURE
+    // Exercise the native resource/target fallbacks without changing Shell registrations.
+    const auto fixture=std::wstring_view(path);
+    if(fixture.find(L"shell-unavailable")!=std::wstring_view::npos)return false;
+#endif
+    const auto attributes=GetFileAttributesW(path);
+    const bool folder=attributes!=INVALID_FILE_ATTRIBUTES&&(attributes&FILE_ATTRIBUTE_DIRECTORY);
+    Com<IShellItemImageFactory> image;
+    if(FAILED(SHCreateItemFromParsingName(path,nullptr,IID_PPV_ARGS(image.Put()))))
+        return folder&&ReadFolderIcon(factory,path,message);
+    const auto read=[&](unsigned side){
+#ifdef LUME_ICON_TEST_FIXTURE
+        if(folder&&fixture.find(L"shell-opaque-folder")!=std::wstring_view::npos)
+            return FolderThumbnailFixture(side,message);
+#endif
+        // Shell items retain the shortcut's custom icon and folder thumbnail.
+        const auto flags=folder?SIIGBF_RESIZETOFIT:SIIGBF_ICONONLY;
+        return ReadShellBitmap(factory,image.value,static_cast<LONG>(side),flags,message);
+    };
+    const bool loaded=read(message.requestedSide);
+    if(!folder)return loaded;
+    if(loaded&&!HasOpaqueBlackFolderFrame(message))return true;
+    // Some large cached folder thumbnails have already been composited onto
+    // opaque black. Prefer the smaller Shell thumbnail with intact alpha.
+    constexpr unsigned retrySide=96;
+    if(message.requestedSide>retrySide&&read(retrySide)&&!HasOpaqueBlackFolderFrame(message))return true;
+    // WIC uses the HICON's alpha or AND mask, keeping black inside the artwork.
+    return ReadFolderIcon(factory,path,message);
 }
 bool ResourceIcon(IWICImagingFactory* factory,const wchar_t* path,int index,Message& message) {
     wchar_t expanded[MaxPath]{};
