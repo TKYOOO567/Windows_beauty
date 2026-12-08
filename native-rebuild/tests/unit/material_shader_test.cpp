@@ -120,16 +120,25 @@ public:
             static_cast<std::streamsize>(errors->GetBufferSize()));
         Check(result,"compile production HLSL");
     }
-    Image Render(const Image& input,const Constants& constants,bool frosted=false){
+    Image Render(const Image& input,const Constants& constants,bool frosted=false,bool mipmapped=false){
         D3D11_TEXTURE2D_DESC texture{};
-        texture.Width=texture.Height=kSize;texture.MipLevels=texture.ArraySize=1;
+        texture.Width=texture.Height=kSize;texture.MipLevels=mipmapped?0u:1u;texture.ArraySize=1;
         texture.Format=DXGI_FORMAT_B8G8R8A8_UNORM;texture.SampleDesc.Count=1;
-        texture.Usage=D3D11_USAGE_IMMUTABLE;texture.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        texture.Usage=mipmapped?D3D11_USAGE_DEFAULT:D3D11_USAGE_IMMUTABLE;
+        texture.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        if(mipmapped){
+            texture.BindFlags|=D3D11_BIND_RENDER_TARGET;
+            texture.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        }
         D3D11_SUBRESOURCE_DATA data{input.data(),kSize*sizeof(Pixel),0};
         Com<ID3D11Texture2D> source;
         Com<ID3D11ShaderResourceView> sourceView;
-        Check(device_->CreateTexture2D(&texture,&data,source.Out()),"create input texture");
+        Check(device_->CreateTexture2D(&texture,mipmapped?nullptr:&data,source.Out()),"create input texture");
         Check(device_->CreateShaderResourceView(source.value,nullptr,sourceView.Out()),"create input view");
+        if(mipmapped){
+            context_->UpdateSubresource(source.value,0,nullptr,data.pSysMem,data.SysMemPitch,0);
+            context_->GenerateMips(sourceView.value);
+        }
         context_->UpdateSubresource(constants_.value,0,nullptr,&constants,0,0);
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context_->VSSetShader(vertex_.value,nullptr,0);
@@ -158,6 +167,34 @@ public:
         return result;
     }
 };
+
+void GaussianBackdrop(Renderer& renderer){
+    for(const float dpi:{1.f,1.5f,2.f}){
+        auto parameters=Parameters(1,dpi,22);
+        parameters.effect[0]=-1.f;
+        parameters.effect[1]=-1.f;
+        parameters.effect[2]=-22.f*dpi;
+        auto source=Solid(32);
+        constexpr int edge=160;
+        for(UINT y=0;y<kSize;++y)for(UINT x=edge;x<kSize;++x)source[y*kSize+x]={224,224,224,255};
+        const auto glass=renderer.Render(source,parameters,true,true);
+        const int nearOffset=static_cast<int>(6*dpi),farOffset=static_cast<int>(38*dpi);
+        const int dark=At(glass,edge-farOffset,edge).red,light=At(glass,edge+farOffset,edge).red;
+        const int midDark=At(glass,edge-nearOffset,edge).red,midLight=At(glass,edge+nearOffset,edge).red;
+        Expect(dark<40&&light>175&&midDark>dark+18&&midLight<light-18&&midDark<midLight,
+            "Gaussian glass softens a hard desktop edge within its DPI-scaled kernel");
+        Expect(At(glass,edge,edge).alpha==255&&At(glass,kOrigin,kOrigin).alpha==0,
+            "Gaussian glass fills the lens while keeping its outside corner transparent");
+        std::cout<<"Gaussian glass "<<static_cast<int>(96*dpi)<<" DPI: "<<dark<<'/'<<midDark<<'/'<<midLight<<'/'<<light<<'\n';
+    }
+    auto parameters=Parameters(1,1,22);
+    parameters.effect[0]=parameters.effect[1]=-1.f;
+    parameters.effect[2]=-22.f;
+    const auto partial=renderer.Render(Image(kSize*kSize,{64,64,64,128}),parameters,true,true);
+    const auto& center=At(partial,160,160);
+    Expect(center.alpha==128&&center.red>=51&&center.red<=53,
+        "Gaussian glass blurs premultiplied source pixels without replacing their alpha");
+}
 
 void NeutralTransmission(Renderer& renderer){
     constexpr std::array<int,5> levels{0,32,128,192,240};
@@ -339,9 +376,10 @@ int main(){
         CornerCoverage(renderer);
         PixelAreaCoverage(renderer);
         OpticalDetail(renderer);
+        GaussianBackdrop(renderer);
     }catch(const std::exception& error){
         std::cerr<<"ERROR: "<<error.what()<<'\n';return 2;
     }
     if(failures){std::cerr<<"FAIL: "<<failures<<" shader regression assertions\n";return 1;}
-    std::cout<<"PASS: production liquid-glass D3D11 shader transmission, corner coverage, and optical detail\n";
+    std::cout<<"PASS: production D3D11 glass shaders preserve coverage and render refraction and Gaussian blur\n";
 }

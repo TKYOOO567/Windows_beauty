@@ -1,4 +1,5 @@
 #include "platform/windows/mpv_process_controller.h"
+#include "platform/windows/lume_window_ids.h"
 #include "platform/windows/text_util.h"
 #include "platform/windows/diagnostics/runtime_log.h"
 
@@ -25,7 +26,7 @@
 namespace lume::platform::windows {
 namespace {
 using Json = nlohmann::json;
-constexpr wchar_t kHostClass[] = L"Lume.Native.WallpaperHost";
+constexpr auto& kHostClass = lume::window_ids::WallpaperHostClass;
 constexpr DWORD kStartupTimeout = 10000;
 constexpr DWORD kCommandTimeout = 1200;
 constexpr DWORD kBalancedTimeout = 2400;

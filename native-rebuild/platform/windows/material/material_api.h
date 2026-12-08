@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 inline constexpr UINT LumeMaterialStatusChangedMessage=WM_APP+0x5a0;
+inline constexpr uint32_t LumeMaterialGaussianGlass = 5;
 
 // Versioned C ABI: no CRT objects, allocation ownership, or C++ types cross DLLs.
 // Calls on a handle must be serialized by its window's UI thread.
@@ -23,7 +24,7 @@ struct LumeMaterialParameters {
     HWND owner;
     // 0 or 3: liquid glass (materials/liquid-glass-studio.h, tuned by LumeStudioSettings),
     // 1: frosted widget, 2: original frosted panel overlay,
-    // 4: the retired classic liquid shader; no setting offers it.
+    // 4: the retired classic liquid shader; 5: preset Gaussian blur.
     // opticalProfile 5: island outline with attached top shoulders.
     // The other profiles select frosted variants; liquid glass ignores them.
     uint32_t frosted,opticalProfile,lightForeground;

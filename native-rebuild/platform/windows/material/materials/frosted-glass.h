@@ -39,6 +39,22 @@ float3 knownColor(float2 samplePoint, float3 fallback) {
   return lerp(fallback, tap.rgb / max(tap.a, 0.0001), saturate(tap.a));
 }
 
+float4 gaussianBackdrop(float2 screenPoint, float dpi) {
+  // A fixed Gaussian over the captured background, with the mips prefiltering
+  // detail between the 10 DIP taps. Sample premultiplied colors and alpha together.
+  const float stepPx = 10.0 * dpi;
+  const float level = log2(max(stepPx, 1.0));
+  static const float weights[5] = {0.0544887, 0.2442013, 0.4026200, 0.2442013, 0.0544887};
+  float4 sum = 0.0;
+  [unroll] for (int y = 0; y < 5; ++y) {
+    [unroll] for (int x = 0; x < 5; ++x) {
+      float2 tap = screenPoint + float2(x - 2, y - 2) * stepPx;
+      sum += desktopTexture.SampleLevel(linearClamp, sampleUv(tap), level) * weights[x] * weights[y];
+    }
+  }
+  return sum;
+}
+
 // The wallpaper's colour around a point: a coarse mip level of the scene, read
 // over a 5 x 5 grid drawn part of the way towards the pane's middle, so a widget takes
 // one colour and a long Dock still follows what lies behind it. Every distance
@@ -170,6 +186,11 @@ float4 main(float4 position : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
     if (radial < optical.x - 0.708) return float4(0, 0, 0, 0);
     mask = annularPixelCoverage(p, optical.x, outerRadius, -inside);
     direction = p / max(radial, 0.001) * (radial < (outerRadius + optical.x) * 0.5 ? -1.0 : 1.0);
+  }
+  [branch] if (effect.y < 0.0) {
+    if (mask <= 0.0) return 0.0;
+    float4 backdrop = gaussianBackdrop(screenPoint, dpi);
+    return float4(backdrop.rgb * 0.82, backdrop.a) * mask;
   }
   float shadow = exp(-max(shadowDistance, 0.0) / (1.9 * scale)) * 0.17
       * smoothstep(-0.65, 0.8, p.y / radius) * (1.0 - mask);

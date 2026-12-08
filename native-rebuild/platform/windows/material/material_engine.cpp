@@ -38,6 +38,7 @@
 
 #include "material-shader-bytecode.h"
 #include "desktop-window.h"
+#include "desktop-wallpaper.h"
 #include "glass-wake.h"
 #include "glass-interaction.h"
 #include "studio-shape.h"
@@ -71,11 +72,8 @@ struct GlassInstance {
   std::atomic<int> lensWidth{1};
   std::atomic<int> lensHeight{1};
   std::atomic<int> bottomInset{0};
-  std::atomic<bool> frosted{false};
-  // Liquid glass (materials/liquid-glass-studio.h), tuned by the settings of its scope.
-  std::atomic<bool> studio{false};
+  std::atomic<uint32_t> material{0};
   std::atomic<uint32_t> studioScope{0};
-  std::atomic<bool> panelSurface{false};
   std::atomic<float> cornerRadius{0};
   std::atomic<float> innerRadius{0};
   std::atomic<float> opacity{1};
@@ -178,14 +176,19 @@ struct GlassConstants {
 static_assert(sizeof(GlassConstants) == 2368, "HLSL cbuffer packing");
 
 // Liquid glass draws every outline: rounded rectangle, island and annulus.
-bool UsesStudioShader(const GlassInstance* glass) {
-  return glass->studio.load(std::memory_order_relaxed);
+bool UsesStudioShader(uint32_t material) {
+  return material == 0 || material == 3;
+}
+
+bool UsesFrostedShader(uint32_t material) {
+  return material == 1 || material == 2 || material == LumeMaterialGaussianGlass;
 }
 
 // A rectangular or island liquid lens has its shadow around it, on a wider
 // click-through surface. An annulus keeps its exact window region and has none.
 bool HasWideSurface(const GlassInstance* glass) {
-  return UsesStudioShader(glass) && glass->innerRadius.load(std::memory_order_relaxed) <= 0;
+  return UsesStudioShader(glass->material.load(std::memory_order_relaxed)) &&
+      glass->innerRadius.load(std::memory_order_relaxed) <= 0;
 }
 
 // Settings by LumeMaterialParameters::studioScope; a scope without an entry
@@ -394,7 +397,7 @@ void RefreshLiveLens(GlassInstance* glass) {
 }
 
 RECT DockFrostedStage(const GlassInstance* glass) {
-  if (!glass->frosted) return {};
+  if (!UsesFrostedShader(glass->material.load(std::memory_order_relaxed))) return {};
   auto icons = static_cast<HWND>(GetPropW(glass->owner, lume::window_ids::DockVerticalStageProp));
   const bool vertical = icons != nullptr;
   if (!icons) icons = static_cast<HWND>(GetPropW(glass->owner, lume::window_ids::DockHorizontalStageProp));
@@ -495,7 +498,7 @@ RECT SurfaceCanvasBounds(GlassInstance* glass, const RECT& desktop, const RECT& 
 bool DrawLens(GlassInstance* glass, ID3D11DeviceContext* context, const OutputCapture& output,
               ID3D11Buffer* constantBuffer, int surfaceLeft, int surfaceTop,
               int surfaceWidth, int surfaceHeight, const RECT& sampleBounds,
-              const GlassOverlay* disc = nullptr) {
+              uint32_t material, const GlassOverlay* disc = nullptr) {
   if (!output.desktopView) return true;
   const float dpi = static_cast<float>(GetDpiForWindow(glass->owner)) / 96.0f;
   const bool precise = glass->lensPrecise.load(std::memory_order_relaxed);
@@ -529,12 +532,13 @@ bool DrawLens(GlassInstance* glass, ID3D11DeviceContext* context, const OutputCa
   values.lensSize[0] = static_cast<float>(lensWidth);
   values.lensSize[1] = static_cast<float>(lensHeight);
   values.effect[0] = 0.69f;
-  values.effect[1] = 0.18f;
+  values.effect[1] = !disc && material == LumeMaterialGaussianGlass ? -1.0f : 0.18f;
   values.effect[2] = disc && disc->radius >= 0 ? -(std::max)(0.001f, disc->radius * dpi) : 1.10f;
-  if (!disc && glass->frosted) {
+  const bool usesFrostedShader = UsesFrostedShader(material);
+  if (!disc && usesFrostedShader) {
     // Detached editor/picker HWNDs retain the original overlay shader profile.
     // The whole-widget profile (-1) has different tint and blur parameters.
-    values.effect[0] = glass->panelSurface ? 0.69f : -1.0f;
+    values.effect[0] = material == 2 ? 0.69f : -1.0f;
     const float radius=glass->cornerRadius.load(std::memory_order_relaxed);
     values.effect[2] = -(radius>0?radius:22.0f) * dpi;
   }
@@ -543,7 +547,7 @@ bool DrawLens(GlassInstance* glass, ID3D11DeviceContext* context, const OutputCa
   values.sampleBoundsMin[1] = static_cast<float>(sampleBounds.top);
   values.sampleBoundsMax[0] = static_cast<float>(sampleBounds.right - 1);
   values.sampleBoundsMax[1] = static_cast<float>(sampleBounds.bottom - 1);
-  if (!disc && !glass->frosted) {
+  if (!disc && !usesFrostedShader) {
     const auto& state = glass->interaction;
     values.interaction[0] = state.pressure.value;
     values.interaction[1] = state.x.value;
@@ -556,7 +560,7 @@ bool DrawLens(GlassInstance* glass, ID3D11DeviceContext* context, const OutputCa
   values.readability[0] = glass->readabilityEnabled ? 1.0f : 0.0f;
     values.readability[1] = glass->lightForeground ? 1.0f : 0.0f;
   }
-  if (glass->frosted && !glass->panelSurface) {
+  if (material == 1) {
     // 磨砂玻璃 has no motion; its shader reads its three controls here. The
     // overlays of a liquid glass and the frosted panel of the update notice
     // (frosted 2) leave them zero and keep the earlier frost.
@@ -568,12 +572,12 @@ bool DrawLens(GlassInstance* glass, ID3D11DeviceContext* context, const OutputCa
   }
   values.optical[0] = disc ? 0 : glass->innerRadius.load(std::memory_order_relaxed) * dpi;
   const auto requestedProfile=glass->opticalProfile.load(std::memory_order_relaxed);
-  const auto profile=requestedProfile==6 && (disc || glass->frosted) ? 1u : requestedProfile;
+  const auto profile=requestedProfile==6 && (disc || usesFrostedShader) ? 1u : requestedProfile;
   // A negative shader marker keeps island geometry independent of Dock optics.
   values.optical[1] = profile==5?-(1.f+glass->islandShape.load(std::memory_order_relaxed)):static_cast<float>(profile);
   values.optical[2] = profile==5||profile==6?1.f:values.optical[1] > 2.5f ? 0.55f : values.optical[1] > 1.5f ? 0.92f : values.optical[1] > 0.5f ? 1.0f : 0.0f;
   values.optical[3] = glass->cornerRadius.load(std::memory_order_relaxed) * dpi;
-  if (!disc && UsesStudioShader(glass)) {
+  if (!disc && UsesStudioShader(material)) {
     const float radius = lume_studio_shape::LensRadius(lensWidth, lensHeight,
         glass->cornerRadius.load(std::memory_order_relaxed), dpi);
     // The island and the annulus have outline functions of their own in the
@@ -1131,7 +1135,7 @@ bool InitializeAndRun(GlassInstance* glass) {
       std::lock_guard<std::mutex> lock(glass->interactionMutex);
       input = glass->interactionInput;
     }
-    if (glass->frosted) input = {};
+    if (UsesFrostedShader(glass->material.load(std::memory_order_relaxed))) input = {};
     const int nextInteractionX = glass->lensX, nextInteractionY = glass->lensY;
     interactionDirty |= glass->interaction.Step(input, std::chrono::duration<float>(interactionNow - interactionTime).count(),
         static_cast<float>(nextInteractionX - interactionX), static_cast<float>(nextInteractionY - interactionY),
@@ -1387,10 +1391,11 @@ bool InitializeAndRun(GlassInstance* glass) {
     bindPipeline();
     const float transparent[4] = {};
     context->ClearRenderTargetView(target, transparent);
-    context->PSSetShader(UsesStudioShader(glass) ? studioShader.Get() :
-        glass->frosted ? frostedShader.Get() : pixelShader.Get(), nullptr, 0);
+    const auto material = glass->material.load(std::memory_order_relaxed);
+    context->PSSetShader(UsesStudioShader(material) ? studioShader.Get() :
+        UsesFrostedShader(material) ? frostedShader.Get() : pixelShader.Get(), nullptr, 0);
     if (!DrawLens(glass, context.Get(), output, constantBuffer.Get(), renderLeft, renderTop, bufferWidth, bufferHeight,
-                  sampleBounds)) break;
+                  sampleBounds, material)) break;
     std::vector<GlassOverlay> discs;
     {
       std::lock_guard<std::mutex> lock(glass->discsMutex);
@@ -1402,7 +1407,7 @@ bool InitializeAndRun(GlassInstance* glass) {
     bool discsDrawn = true;
     for (const auto& disc : discs) {
       if (!DrawLens(glass, context.Get(), output, constantBuffer.Get(), renderLeft, renderTop, bufferWidth, bufferHeight,
-                    sampleBounds, &disc)) {
+                    sampleBounds, material, &disc)) {
         discsDrawn = false; break;
       }
     }
@@ -1658,9 +1663,8 @@ void Configure(GlassInstance& g,const LumeMaterialParameters& p) {
   // moving) must not reset them to its first frame, which blanked the panel.
   const bool timed=p.size>=LumeMaterialParametersV7Size&&p.timelineCount>0;
   const bool v8=p.size>=LumeMaterialParametersV8Size;
-  // frosted 4, the retired classic liquid shader, is what is left when neither flag is set.
-  g.studio=p.frosted==0||p.frosted==3;g.studioScope=p.size==sizeof(p)?p.studioScope:0u;
-  g.frosted=p.frosted==1||p.frosted==2;g.panelSurface=p.frosted==2;g.opticalProfile=p.opticalProfile;g.lightForeground=p.lightForeground!=0;
+  g.material=p.frosted;g.studioScope=p.size==sizeof(p)?p.studioScope:0u;
+  g.opticalProfile=p.opticalProfile;g.lightForeground=p.lightForeground!=0;
   if(!timed)g.cornerRadius=p.size==LumeMaterialParametersV1Size?0:p.cornerRadius;
   g.sceneAnchor=p.size>=LumeMaterialParametersV3Size?p.sceneAnchor:nullptr;
   g.bottomInset=p.size>=LumeMaterialParametersV4Size?static_cast<int>(p.bottomInset):0;

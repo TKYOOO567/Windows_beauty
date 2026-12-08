@@ -23,6 +23,20 @@ int wmain(int argc, wchar_t** argv) {
         Shader{"frosted", frosted.pixelShader, "ps_5_0"},
         Shader{"liquidStudio", studio.pixelShader, "ps_5_0"},
         Shader{"sceneBlit", "Texture2D t:register(t0); SamplerState s:register(s0); float4 main(float4 p:SV_POSITION,float2 uv:TEXCOORD0):SV_TARGET{return t.Sample(s,uv);}", "ps_5_0"},
+        Shader{"desktopOverlayBlit", R"(
+          Texture2D t : register(t0);
+          SamplerState s : register(s0);
+          float4 main(float4 p : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
+            uint w, h;
+            t.GetDimensions(w, h);
+            // A desktop host can also return opaque black or an old complete desktop.
+            // Only blend it over the independently sourced wallpaper as an alpha overlay.
+            uint clear = 0;
+            [unroll] for (uint y = 1; y <= 3; ++y)
+              [unroll] for (uint x = 1; x <= 3; ++x)
+                clear += t.Load(int3(w*x/4, h*y/4, 0)).a < 0.05 ? 1u : 0u;
+            return clear >= 2 ? t.Sample(s, uv) : float4(0, 0, 0, 0);
+          })", "ps_5_0"},
         Shader{"contentBlit", "Texture2D t:register(t0); SamplerState s:register(s0); cbuffer C:register(b1){float4 k;}; float4 main(float4 p:SV_POSITION,float2 uv:TEXCOORD0):SV_TARGET{return t.Sample(s,uv)*k.x;}", "ps_5_0"},
         Shader{"sceneClear", "float4 main(float4 p:SV_POSITION):SV_TARGET{return 0;}", "ps_5_0"}}) {
         Microsoft::WRL::ComPtr<ID3DBlob> code, errors;

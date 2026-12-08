@@ -42,7 +42,7 @@ class GlassScene {
   ComPtr<ID3D11RenderTargetView> backdropTarget;
   int backdropWidth = 0, backdropHeight = 0;
   int backdropScale = 1;
-  ComPtr<ID3D11PixelShader> blit, clear;
+  ComPtr<ID3D11PixelShader> blit, clear, desktopOverlay;
   ComPtr<ID3D11BlendState> blend;
   std::unordered_map<HWND, std::unique_ptr<Layer>> layers;
   std::unordered_map<HWND, ULONGLONG> retryAfter;
@@ -51,6 +51,7 @@ class GlassScene {
       std::shared_ptr<lume_glass::FrameNotifications::Subscription>> feedSubscriptions;
   int left = 0, top = 0, width = 1, height = 1;
   std::vector<Source> previousSources;
+  std::shared_ptr<const lume_glass::wallpaper::Backdrop> previousWallpaper;
   RECT previousLens{};
   bool pendingScene = false;
   bool presentable = false;
@@ -81,13 +82,12 @@ class GlassScene {
     // of its pixels are sampled. Only capture the lens and its optical margin.
     std::vector<RECT> uncovered = {lens};
     for (HWND hwnd = GetWindow(owner, GW_HWNDNEXT); hwnd; hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
-      const bool isDesktopHost = hwnd == desktopHost;
       // Add Explorer's desktop layers explicitly below. Their child view is
       // not part of the top-level Z-order walk, and treating the parent as a
       // normal opaque window can hide the icon layer from the lens.
-      if (isDesktopHost) continue;
+      if (lume::IsDesktopHost(hwnd)) continue;
       if (hwnd == surface || !IsWindow(hwnd) || IsIconic(hwnd) ||
-          (!IsWindowVisible(hwnd) && !isDesktopHost)) continue;
+          !IsWindowVisible(hwnd)) continue;
       const bool glassOwner = GetPropW(hwnd, lume::window_ids::GlassOwnerProp) != nullptr;
       const HWND surfaceOwner = reinterpret_cast<HWND>(GetPropW(hwnd, lume::window_ids::GlassSurfaceOwnerProp));
       // A surface is eligible only after its owner was seen below this lens.
@@ -95,7 +95,7 @@ class GlassScene {
       if (surfaceOwner && std::find(lowerGlassOwners.begin(), lowerGlassOwners.end(), surfaceOwner) == lowerGlassOwners.end()) continue;
       if (glassOwner) lowerGlassOwners.push_back(hwnd);
       const LONG extended = GetWindowLongW(hwnd, GWL_EXSTYLE);
-      if (!isDesktopHost && !surfaceOwner && !glassOwner &&
+      if (!surfaceOwner && !glassOwner &&
           (extended & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) == (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) continue;
       if (extended & WS_EX_LAYERED) {
         COLORREF key = 0; BYTE alpha = 255; DWORD flags = 0;
@@ -142,11 +142,9 @@ class GlassScene {
       }
       if (uncovered.empty()) break;
     }
-    // Graphics Capture accepts the top-level Explorer host reliably. A direct
-    // capture of SHELLDLL_DefView is not guaranteed to produce frames because
-    // it is a child window, so use it as an icon-presence anchor while the
-    // parent supplies the already-composed wallpaper + icon pixels.
-    auto appendDesktopLayer = [&](HWND window, bool isHost, bool containsIcons) {
+    // Explorer's icon host can expose an alpha overlay, a complete desktop, or
+    // no capturable image at all. The wallpaper has its own independent source.
+    auto appendDesktopLayer = [&](HWND window, bool containsIcons) {
       if (!window || std::any_of(sources.begin(), sources.end(), [window](const Source& source) {
             return source.window == window;
           })) return;
@@ -159,22 +157,27 @@ class GlassScene {
       }
       RECT overlap{};
       if (IntersectRect(&overlap, &bounds, &lens))
-        sources.push_back({window, bounds, true, isHost, containsIcons, false, nullptr, 0});
+        sources.push_back({window, bounds, true, true, containsIcons, false, nullptr, 0});
     };
-    // A fully opaque app already covering the optical margin makes Explorer
-    // irrelevant. Capturing it anyway keeps a static lens awake when wallpaper
-    // animates (and needlessly allocates another full-desktop capture stream).
-    if (!uncovered.empty()) appendDesktopLayer(desktopHost, true, desktopIconView != nullptr);
+    if (!uncovered.empty() && desktopIconView) {
+      // The desktop capture is only an icon overlay. A video child in this
+      // same HWND would turn it into a live wallpaper feed instead.
+      constexpr auto& hostClass = lume::window_ids::WallpaperHostClass;
+      HWND wallpaper = FindWindowExW(desktopHost, nullptr, hostClass, nullptr);
+      while (wallpaper && !IsWindowVisible(wallpaper))
+        wallpaper = FindWindowExW(desktopHost, wallpaper, hostClass, nullptr);
+      if (!wallpaper) appendDesktopLayer(desktopHost, true);
+    }
     return sources;
   }
 
-  Layer* OpenLayer(HWND hwnd) {
+  Layer* OpenLayer(HWND hwnd, bool desktopHost) {
     auto found = layers.find(hwnd);
     if (found != layers.end()) return found->second.get();
     if (retryAfter[hwnd] > GetTickCount64() || !graphics) return nullptr;
     auto capture = g_glassCaptureRegistry.AcquireCapture(hwnd, graphics);
     if (!capture) {
-      retryAfter[hwnd] = GetTickCount64() + 1000;
+      retryAfter[hwnd] = GetTickCount64() + (desktopHost ? 15000 : 1000);
       return nullptr;
     }
     auto layer = std::make_unique<Layer>();
@@ -219,6 +222,8 @@ public:
       namespace shaders = lume_material_bytecode;
       winrt::check_hresult(graphics->PixelProgram(Graphics::SceneBlit, shaders::sceneBlit, blit.GetAddressOf()));
       winrt::check_hresult(graphics->PixelProgram(Graphics::SceneClear, shaders::sceneClear, clear.GetAddressOf()));
+      winrt::check_hresult(graphics->PixelProgram(Graphics::DesktopOverlayBlit, shaders::desktopOverlayBlit,
+                                                 desktopOverlay.GetAddressOf()));
       D3D11_BLEND_DESC blendDesc{};
       auto& b = blendDesc.RenderTarget[0];
       b.BlendEnable = TRUE; b.SrcBlend = b.SrcBlendAlpha = D3D11_BLEND_ONE;
@@ -234,6 +239,7 @@ public:
   bool Render(HWND owner, HWND surface, const RECT& lens, ID3D11Device* device, ID3D11DeviceContext* context,
       std::unique_lock<lume::material::ContextMutex>& contextLock,BindPipeline&& bindPipeline) {
     const auto visible = SourcesBelow(owner, surface, lens);
+    std::shared_ptr<const lume_glass::wallpaper::Backdrop> wallpaper;
     const unsigned beforeFrames = captureFrames;
     bool changed = pendingScene || !texture || !EqualRect(&lens, &previousLens) || visible.size() != previousSources.size();
     if (!changed) {
@@ -259,18 +265,39 @@ public:
     // does not stall every other material worker.
     context->ClearState();contextLock.unlock();
     try {
+      // Keep the still below every source, even when window bounds suggest an
+      // opaque app covers the lens. Its capture may be absent during a switch.
+      if (graphics) wallpaper = graphics->wallpaper.Read(device);
       for(const auto& source:visible) {
         if(source.nativeSurface)continue;
-        if(auto* layer=OpenLayer(source.window)) {
+        if(auto* layer=OpenLayer(source.window, source.desktopHost)) {
           layer->lastUsed=GetTickCount64();
           g_glassCaptureRegistry.Update(layer->capture,graphics);
         }
       }
     }catch(...){contextLock.lock();bindPipeline();throw;}
     contextLock.lock();bindPipeline();
+    std::vector<RECT> withoutWallpaper{lens};
+    struct WallpaperRegion { const lume_glass::wallpaper::Surface* surface; RECT clip; };
+    std::vector<WallpaperRegion> wallpaperRegions;
+    if (wallpaper) for (const auto& monitor : *wallpaper) {
+      RECT overlap{};
+      if (!IntersectRect(&overlap, &monitor.Bounds(), &lens)) continue;
+      wallpaperRegions.push_back({&monitor, overlap});
+      std::vector<RECT> remaining;
+      for (const auto& region : withoutWallpaper) {
+        auto pieces = Subtract(region, overlap);
+        remaining.insert(remaining.end(), pieces.begin(), pieces.end());
+      }
+      withoutWallpaper = std::move(remaining);
+    }
+    const bool wallpaperReady = !wallpaperRegions.empty();
+    if (!wallpaperReady) wallpaper.reset();
+    changed = changed || wallpaper != previousWallpaper;
     const unsigned beforeReady = readyCount;
     bool waitingForFirstFrame = false;
     sourceCount = readyCount = desktopIconSources = desktopIconReady = 0;
+    if (wallpaperReady) { ++sourceCount; ++readyCount; }
     for (const auto& source : visible) {
       if (source.needed) ++sourceCount;
       if (source.desktopIconView) ++desktopIconSources;
@@ -289,7 +316,13 @@ public:
         ++readyCount;
         if (source.desktopIconView) ++desktopIconReady;
       }
-      else if (source.needed && GetTickCount64() - layer->openedAt < 250) waitingForFirstFrame = true;
+      else if (source.needed && GetTickCount64() - layer->openedAt < 250) {
+        waitingForFirstFrame |= !source.desktopHost ||
+            std::any_of(withoutWallpaper.begin(), withoutWallpaper.end(), [&](const RECT& region) {
+              RECT overlap{};
+              return IntersectRect(&overlap, &source.bounds, &region) != FALSE;
+            });
+      }
     }
     for (auto it = layers.begin(); it != layers.end();) {
       if (!IsWindow(it->first) || GetTickCount64() - it->second->lastUsed > 500) it = layers.erase(it);
@@ -314,6 +347,7 @@ public:
     pendingScene = false;
     if (!changed && captureFrames == beforeFrames && readyCount == beforeReady) return false;
     previousSources = visible;
+    previousWallpaper = wallpaper;
     previousLens = lens;
     left = lens.left; top = lens.top;
     const int nextWidth = ((lens.right - lens.left + 63) / 64) * 64;
@@ -348,31 +382,43 @@ public:
     context->Draw(3, 0);
     context->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
     context->PSSetShader(blit.Get(), nullptr, 0);
+    const auto screenScissor = [&](const RECT& bounds) {
+      RECT clip{};
+      if (!IntersectRect(&clip, &lens, &bounds)) return false;
+      OffsetRect(&clip, -left, -top);
+      context->RSSetScissorRects(1, &clip);
+      return true;
+    };
+    const auto draw = [&](const RECT& rect, ID3D11ShaderResourceView* source) {
+      const D3D11_VIEWPORT viewport{static_cast<float>(rect.left - left), static_cast<float>(rect.top - top),
+          static_cast<float>(rect.right - rect.left), static_cast<float>(rect.bottom - rect.top), 0, 1};
+      context->RSSetViewports(1, &viewport);
+      context->PSSetShaderResources(0, 1, &source);
+      context->Draw(3, 0);
+      ID3D11ShaderResourceView* empty = nullptr;
+      context->PSSetShaderResources(0, 1, &empty);
+    };
+    for (const auto& region : wallpaperRegions)
+      if (screenScissor(region.clip)) draw(region.surface->Bounds(), region.surface->view.Get());
+    context->RSSetScissorRects(1, &scissor);
     for (auto it = visible.rbegin(); it != visible.rend(); ++it) {
       auto found = layers.find(it->window);
       if (!it->needed) continue;
       if (it->nativeSurface) {
-        if (!it->surface || !it->surface->view) continue;
-        D3D11_VIEWPORT viewport = {
-          static_cast<float>(it->bounds.left - left), static_cast<float>(it->bounds.top - top),
-          static_cast<float>(it->bounds.right - it->bounds.left),
-          static_cast<float>(it->bounds.bottom - it->bounds.top), 0, 1};
-        context->RSSetViewports(1, &viewport);
-        context->PSSetShaderResources(0, 1, it->surface->view.GetAddressOf());
-        context->Draw(3, 0);
-        ID3D11ShaderResourceView* empty = nullptr;
-        context->PSSetShaderResources(0, 1, &empty);
+        if (it->surface && it->surface->view) draw(it->bounds, it->surface->view.Get());
         continue;
       }
       if (found == layers.end() || !found->second->capture || !found->second->capture->view) continue;
-      const auto& rect = it->bounds;
-      D3D11_VIEWPORT viewport = {static_cast<float>(rect.left - left), static_cast<float>(rect.top - top),
-          static_cast<float>(rect.right - rect.left), static_cast<float>(rect.bottom - rect.top), 0, 1};
-      context->RSSetViewports(1, &viewport);
-      context->PSSetShaderResources(0, 1, found->second->capture->view.GetAddressOf());
-      context->Draw(3, 0);
-      ID3D11ShaderResourceView* empty = nullptr;
-      context->PSSetShaderResources(0, 1, &empty);
+      auto* frame = found->second->capture->view.Get();
+      if (it->desktopHost && wallpaper) {
+        for (const auto& region : withoutWallpaper)
+          if (screenScissor(region)) draw(it->bounds, frame);
+        context->PSSetShader(desktopOverlay.Get(), nullptr, 0);
+        for (const auto& region : wallpaperRegions)
+          if (screenScissor(region.clip)) draw(it->bounds, frame);
+        context->PSSetShader(blit.Get(), nullptr, 0);
+        context->RSSetScissorRects(1, &scissor);
+      } else draw(it->bounds, frame);
     }
     // A launchpad-sized lens covers several desktop icons at once. The material
     // kernel is only 9 taps wide, so sampling the full-resolution scene leaves a

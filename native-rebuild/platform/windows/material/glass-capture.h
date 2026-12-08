@@ -30,9 +30,10 @@ public:
     ComPtr<ID3D11DeviceContext> context;
     WinDevice winDevice{nullptr};
     lume::material::ContextMutex contextMutex;
+    lume_glass::wallpaper::Cache wallpaper;
     // Programs are identical for every glass on this device. One compiled copy
     // each: the display driver keeps several megabytes per shader object.
-    enum Program { Liquid, Frosted, Studio, Content, SceneBlit, SceneClear, ProgramCount };
+    enum Program { Liquid, Frosted, Studio, Content, SceneBlit, SceneClear, DesktopOverlayBlit, ProgramCount };
     template<size_t N> HRESULT VertexProgram(const BYTE (&code)[N], ID3D11VertexShader** out) {
       std::lock_guard<std::mutex> lock(programMutex_);
       if (!vertexProgram_) {
