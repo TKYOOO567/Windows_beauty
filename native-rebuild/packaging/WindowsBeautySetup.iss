@@ -7,6 +7,9 @@
 #ifndef OutputDir
   #error Define OutputDir as the installer output directory.
 #endif
+#ifndef SignedUninstallerDirectory
+  #error Define SignedUninstallerDirectory as an empty directory for the signed uninstaller.
+#endif
 #if !FileExists(PayloadDir + "\LumeShell.exe") || !FileExists(PayloadDir + "\LICENSE")
   #error PayloadDir must contain LumeShell.exe and LICENSE.
 #endif
@@ -21,7 +24,10 @@ DefaultDirName={localappdata}\Programs\WindowsBeauty
 DefaultGroupName=Windows Beauty
 DisableProgramGroupPage=yes
 OutputDir={#OutputDir}
-OutputBaseFilename=WindowsBeauty-Setup-{#ReleaseVersion}-x64
+OutputBaseFilename=LUME-{#ReleaseVersion}
+SignTool=release
+SignedUninstaller=yes
+SignedUninstallerDir={#SignedUninstallerDirectory}
 LicenseFile={#PayloadDir}\LICENSE
 UninstallDisplayIcon={app}\LumeShell.exe
 PrivilegesRequired=lowest
