@@ -81,14 +81,65 @@ struct Child {
     Child(const Child&) = delete;
     Child& operator=(const Child&) = delete;
 };
-void BelowApplication(const DockWindow& dock, HWND app, const char* context) {
+int ActivationScenario() {
+    Child first(L"--application", DesktopName()), second(L"--second-application", DesktopName());
+    HWND firstWindow = nullptr, secondWindow = nullptr;
+    Check(WaitFor([&] {
+        firstWindow = FindWindowW(L"LumeProbeExternalApplication", nullptr);
+        secondWindow = FindWindowW(L"LumeProbeSecondApplication", nullptr);
+        return firstWindow && secondWindow;
+    }), "two windows from the same program are ready on the private desktop");
+    std::string program;
+    for (const auto& window : dock_sources::ProgramWindows()) {
+        if (window.handle == reinterpret_cast<std::uint64_t>(firstWindow)) program = window.executable;
+    }
+    Check(!program.empty() && dock_sources::ProgramWindowsFor(program).size() == 2,
+          "both windows are grouped under the same program");
+    using dock_sources::ProgramActivation;
+    dock_sources::ActivationWindow selection;
+    Check(dock_sources::ActivateExistingProgram(program, true, &selection) != ProgramActivation::NoWindow,
+          "the first click selects a real program window even if the inactive desktop refuses focus");
+    const HWND selected = selection.handle;
+    Check(selected == firstWindow || selected == secondWindow, "the click remembers a window from that group");
+    const HWND sibling = selected == firstWindow ? secondWindow : firstWindow;
+    // The private desktop is never activated. Supply its fixture foreground to
+    // the same production Win32 toggle path that observes it on a live desktop.
+    dock_sources::detail::ActivateWindowForForeground(selected, sibling, true);
+    Pump(40);
+    Check(!IsIconic(selected) && !IsIconic(sibling), "a background click cannot minimize either program window");
+    Check(dock_sources::detail::ActivateWindowForForeground(selected, selected, true) &&
+          WaitFor([&] { return IsIconic(selected) != FALSE; }),
+          "the selected foreign window completes native minimization");
+    SetWindowPos(sibling, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    Check(dock_sources::ActivateExistingProgram(program, true, &selection) != ProgramActivation::NoWindow &&
+          selection.handle == selected && WaitFor([&] { return !IsIconic(selected); }) && !IsIconic(sibling),
+          "repeated click restores its minimized window even when another same-program window is higher");
+
+    Check(PostMessageW(selected, WM_CLOSE, 0, 0) && WaitFor([&] { return !IsWindow(selected); }),
+          "close the selected fixture window before the next click");
+    Check(dock_sources::ActivateExistingProgram(program, false, &selection) != ProgramActivation::NoWindow &&
+          selection.handle == sibling, "the next click rejects the stale handle and reselects the surviving window");
+
+    const HWND owner = Window(L"LumeDockToggleManagerFixture", {10, 10, 300, 200}, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    const HWND popup = Window(L"LumeDockToggleOwnedFixture", {30, 30, 200, 150}, WS_POPUP | WS_CAPTION | WS_VISIBLE, owner);
+    EnableWindow(owner, FALSE);
+    Check(dock_sources::detail::ActivateWindowForForeground(owner, popup, false) && IsIconic(owner),
+          "an owned foreground dialog belongs to its manager's minimize group");
+    dock_sources::detail::ActivateWindowForForeground(owner, sibling, false);
+    Check(!IsIconic(owner), "minimized manager is restored without reopening its existing window");
+    DestroyWindow(popup);
+    DestroyWindow(owner);
+    std::puts("Dock activation passed: group selection, minimized-window restore, stale handle, owned foreground");
+    return 0;
+}
+void AboveApplication(const DockWindow& dock, HWND app, const char* context) {
     Check(dock.LayersVisible(), "both native layers stay available");
-    Check(IsWindowVisible(dock.Handle())&&IsWindowVisible(dock.BarHandle()),"ordinary applications cover Dock without hiding its windows");
-    Check(desktop_level::Above(app, dock.Handle()), context);
-    Check(desktop_level::Above(app, dock.BarHandle()), "bar remains below application");
+    Check(IsWindowVisible(dock.Handle()) && IsWindowVisible(dock.BarHandle()), "both Dock windows stay visible");
+    Check(desktop_level::Above(dock.Handle(), app), context);
+    Check(desktop_level::Above(dock.BarHandle(), app), "bar remains above application");
     Check(desktop_level::Above(dock.Handle(), dock.BarHandle()), "icons remain above bar");
-    Check(!(GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST), "icons never become topmost");
-    Check(!(GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TOPMOST), "bar never becomes topmost");
+    Check(GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST, "icons stay topmost");
+    Check(GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TOPMOST, "bar stays topmost");
 }
 HWND Surface(HWND owner) {
     struct Search { HWND owner, surface; } search{owner, nullptr};
@@ -202,13 +253,13 @@ int LiveMaterial() {
             SendMessageW(dock.BarHandle(), desktop_level::Message(), 0, 0);
         } else Check(dock.Show(items, cycle % 2 == 0), "refresh live material");
         Check(GetForegroundWindow() == foreground, "live placement does not change foreground");
-        BelowApplication(dock, manager, "live icons/bar stay below application");
+        AboveApplication(dock, manager, "live icons/bar stay above application");
         Pump(20);
         if (HWND surface = Surface(dock.BarHandle()); surface && IsWindowVisible(surface)) {
             ++samples;
-            Check(desktop_level::Above(manager, surface) && desktop_level::Above(dock.BarHandle(), surface),
-                  "visible rendered material stays below application and bar");
-            Check(!(GetWindowLongPtrW(surface, GWL_EXSTYLE) & WS_EX_TOPMOST), "live glass never becomes topmost");
+            Check(desktop_level::Above(surface, manager) && desktop_level::Above(dock.BarHandle(), surface),
+                  "visible rendered material sits between the bar and application");
+            Check(GetWindowLongPtrW(surface, GWL_EXSTYLE) & WS_EX_TOPMOST, "live glass shares the topmost band");
         }
     }
     Check(samples > 0, "visible live material was sampled");
@@ -238,16 +289,11 @@ int Scenario() {
     DockWindow dock(GetModuleHandleW(nullptr), {});
     const HWND foreground = GetForegroundWindow();
     Check(dock.Show(items, true), "show Dock with raised desktop host");
-    BelowApplication(dock, browser, "Dock stays below maximized browser despite raised desktop host");
-    Check(dock.SummonTemporarily(), "configured summon temporarily raises the Dock");
-    Check((GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
-          (GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TOPMOST),
-          "temporary summon raises both Dock layers together");
+    AboveApplication(dock, browser, "Dock stays above maximized browser despite raised desktop host");
+    Check(dock.SummonTemporarily() && dock.IsTemporarilySummoned(), "summon can still begin");
     dock.RestoreDesktopLayer();
-    Check(WaitFor([&] { return !(GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
-                              !(GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
-                              desktop_level::Above(browser, dock.Handle()); }),
-          "dismissing summon restores the Dock below the foreground application");
+    Check(!dock.IsTemporarilySummoned(), "dismissing summon clears its temporary state");
+    AboveApplication(dock, browser, "dismissing summon preserves permanent placement");
     Check(GetForegroundWindow() == foreground, "initial placement preserves foreground");
     HWND settings=Window(L"LumeProbeWindowedSettings",{100,100,700,600},WS_OVERLAPPEDWINDOW);
     ShowWindow(settings,SW_SHOW);SetForegroundWindow(settings);
@@ -255,7 +301,7 @@ int Scenario() {
     SendMessageW(dock.Handle(),desktop_level::Message(),0,0);
     Check(IsWindowVisible(dock.Handle())&&IsWindowVisible(dock.BarHandle()),
           "windowed foreground with a maximized browser in background never hides Dock");
-    BelowApplication(dock,settings,"exposed desktop Dock stays beneath windowed settings");
+    AboveApplication(dock, settings, "Dock stays above windowed settings");
     ShowWindow(settings,SW_HIDE);DestroyWindow(settings);
     ShowWindow(browser, SW_HIDE);  // The external application below is the ceiling now.
 
@@ -289,8 +335,8 @@ int Scenario() {
     ShowWindow(app, SW_RESTORE);
     SetWindowPos(app, HWND_BOTTOM, 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
     // No Dock.Show or manual restack: WinEvents must repair this order.
-    Check(WaitFor([&] { return desktop_level::Above(app, dock.Handle()); }), "application event repairs layer without refresh");
-    BelowApplication(dock, app, "Dock follows external application ceiling");
+    Check(WaitFor([&] { return desktop_level::Above(dock.Handle(), app); }), "application event preserves placement without refresh");
+    AboveApplication(dock, app, "Dock stays above the external application");
 
     // Use an ordinary application above the desktop, before the later
     // Show Desktop scenarios deliberately raise the host over applications.
@@ -298,7 +344,7 @@ int Scenario() {
     SetWindowPos(app,HWND_TOP,0,0,0,0,flags|SWP_SHOWWINDOW);
     desktop_level::Watcher::ForegroundChanged(app);
     SendMessageW(dock.Handle(),DockDesktopLayer::Message,0,0);
-    BelowApplication(dock,app,"navigation fixture begins below the real application");
+    AboveApplication(dock, app, "navigation fixture begins above the real application");
     Check(desktop_level::Above(dock.BarHandle(),host),"navigation fixture begins above the desktop host");
     // Explorer's navigation sink can briefly be visible and nonempty below
     // the desktop. Old ceiling scans selected it as the last application.
@@ -310,7 +356,7 @@ int Scenario() {
           "navigation sink is visible and nonempty below both the real app and desktop");
     Check(desktop_level::ApplicationCeiling(host)==app,"shared ceiling ignores navigation sink and retains the real application");
     SendMessageW(dock.Handle(),DockDesktopLayer::Message,0,0);
-    BelowApplication(dock,app,"navigation sink cannot move Dock above the real application");
+    AboveApplication(dock, app, "navigation sink leaves Dock above the real application");
     Check(desktop_level::Above(dock.BarHandle(),host)&&GetWindow(dock.Handle(),GW_HWNDNEXT)==dock.BarHandle(),
           "navigation sink cannot move Dock below desktop or split its pair");
     DestroyWindow(sink);
@@ -329,7 +375,7 @@ int Scenario() {
           "navigating folder sink parents an icon view");
     Check(desktop_level::Host()==host,"a navigating folder window's sink is not the desktop host");
     SendMessageW(dock.Handle(),DockDesktopLayer::Message,0,0);
-    BelowApplication(dock,app,"navigating folder sink cannot lift the Dock above the application");
+    AboveApplication(dock, app, "navigating folder sink leaves Dock above the application");
     Check(desktop_level::Above(dock.BarHandle(),host)&&GetWindow(dock.Handle(),GW_HWNDNEXT)==dock.BarHandle(),
           "navigating folder sink cannot move Dock below desktop or split its pair");
     DestroyWindow(navigating);
@@ -357,23 +403,24 @@ int Scenario() {
             Check(dock.Show(items, cycle % 2 != 0), "background Dock refresh");
             Check(GetForegroundWindow() == before, "refresh never steals foreground");
         }
-        BelowApplication(dock, app, "refresh/recovery stays below fullscreen/maximized external app");
+        AboveApplication(dock, app, "refresh/recovery stays above fullscreen/maximized external app");
         Pump(20);
-        BelowApplication(dock, app, "asynchronous events preserve fullscreen ceiling");
+        AboveApplication(dock, app, "asynchronous events preserve fullscreen placement");
         if (HWND glass = Surface(dock.BarHandle())) {
             ++materialSamples;
-            Check(!(GetWindowLongPtrW(glass, GWL_EXSTYLE) & WS_EX_TOPMOST), "real glass is not topmost");
             if (IsWindowVisible(glass)) {
                 ++visibleMaterialSamples;
-                Check(desktop_level::Above(app, glass) && desktop_level::Above(dock.BarHandle(), glass),
-                      "asynchronous real glass stays below bar and application");
+                Check((GetWindowLongPtrW(glass, GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+                      desktop_level::Above(glass, app) && desktop_level::Above(dock.BarHandle(), glass),
+                      "asynchronous real glass sits between the bar and application");
             }
         }
     }
-    // Existing implicit-raise guards must cover both windows.
+    // Both windows recover from a direct placement request.
     for (HWND window : {dock.Handle(), dock.BarHandle()}) {
         SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, flags);
-        BelowApplication(dock, app, "implicit raise is rejected");
+        dock.RefreshDesktopLayer();
+        AboveApplication(dock, app, "direct placement preserves Dock pair order");
     }
     HWND manager = Window(L"LumeOriginalPageWindow", info.rcMonitor);
     ShowWindow(manager, SW_SHOWNOACTIVATE);
@@ -383,8 +430,8 @@ int Scenario() {
     ShowWindow(browser, SW_HIDE);
     ShowWindow(app, SW_HIDE);
     SetWindowPos(host, HWND_TOP, 0, 0, 0, 0, flags);
-    Check(dock.Show(items, false), "refresh below own fullscreen music/manager window");
-    BelowApplication(dock, managerGlass, "same-process manager and its glass are ceilings too");
+    Check(dock.Show(items, false), "refresh above own fullscreen music/manager window");
+    AboveApplication(dock, managerGlass, "Dock stays above the same-process manager and its glass");
     // Win+D may raise Explorer without minimizing every visible application.
     // Only desktop activation permits ignoring those covered app ceilings.
     SetWindowPos(host, HWND_TOP, 0, 0, 0, 0, flags);
@@ -393,13 +440,11 @@ int Scenario() {
     Check(WaitFor([&] { return IsWindowVisible(dock.Handle()) && desktop_level::Above(dock.BarHandle(), host); }),
           "desktop activation restores both Dock layers above raised host");
     Check(desktop_level::Above(dock.Handle(), dock.BarHandle()), "Show Desktop preserves Dock pair order");
-    // Simulate Show Desktop's own minimization on this isolated desktop. A
-    // normal application must not restore the pair; a desktop transition does.
+    // The pair recovers from Explorer's Show Desktop minimization without activation.
     desktop_level::Watcher::ForegroundChanged(manager);
     ShowWindow(dock.Handle(),SW_MINIMIZE);ShowWindow(dock.BarHandle(),SW_MINIMIZE);
     SendMessageW(dock.Handle(),desktop_level::Message(),0,0);
-    Check(IsIconic(dock.Handle())&&IsIconic(dock.BarHandle()),
-          "ordinary application foreground does not unminimize desktop Dock layers");
+    Check(!IsIconic(dock.Handle()) && !IsIconic(dock.BarHandle()), "restack unminimizes the Dock pair");
     SetWindowPos(host,HWND_TOP,0,0,0,0,flags);
     desktop_level::Watcher::ForegroundChanged(host);
     Check(WaitFor([&] { return dock.LayersVisible()&&!IsIconic(dock.Handle())&&!IsIconic(dock.BarHandle()); }),
@@ -410,12 +455,8 @@ int Scenario() {
     desktop_level::RequestAll();
     Check(WaitFor([&] { return dock.LayersVisible(); }),
           "desktop restack restores a system-hidden Dock pair even when both layers were hidden");
-    Check(!(GetWindowLongPtrW(dock.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&
-          !(GetWindowLongPtrW(dock.BarHandle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
-          "minimized and hidden recovery never promotes Dock to topmost");
-    // A taskbar/overlay can be the first non-Lume window above the desktop.
-    // Inserting after its HWND would silently promote the Dock to topmost;
-    // the next idle sweep demotes each layer separately and exposes glass.
+    AboveApplication(dock, host, "minimized and hidden recovery keeps Dock pinned");
+    // A nonintersecting topmost window should leave the Dock order stable.
     HWND topmost = Window(L"LumeProbeTopmostOverlay", {0, 0, 100, 40});
     SetWindowPos(topmost, HWND_TOPMOST, 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
     IdleOrder idle{dock.Handle(), dock.BarHandle()};
@@ -434,9 +475,7 @@ int Scenario() {
     for (int cycle = 0; cycle < 20; ++cycle) {
         SendMessageW(dock.Handle(), desktop_level::Message(), 0, 0);
         SendMessageW(dock.Handle(), DockDesktopLayer::Message, 0, 0);
-        Check(!(GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
-              !(GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TOPMOST),
-              "idle desktop restack never inherits overlay topmost band");
+        AboveApplication(dock, host, "idle desktop restack keeps Dock pinned");
         Check(desktop_level::Above(dock.BarHandle(), host), "idle Dock stays above desktop");
         Check(IsWindowVisible(idle.icons)&&IsWindowVisible(idle.bar)&&
               GetWindow(idle.icons,GW_HWNDNEXT)==idle.bar&&
@@ -448,8 +487,6 @@ int Scenario() {
     Check(idle.iconChanges==0&&idle.barChanges==0,
           "correctly ordered repeated restacks send no unnecessary icon or bar WM_WINDOWPOSCHANGED");
     DestroyWindow(topmost);
-    // The following case tests a normal application's ceiling, not the
-    // fullscreen manager (which covers the Dock in the normal application band).
     ShowWindow(manager,SW_HIDE);ShowWindow(managerGlass,SW_HIDE);
     // Also exercise a downward repair: an application can reinsert itself
     // below the entire Dock group without activating or moving the pointer.
@@ -458,7 +495,7 @@ int Scenario() {
         SetWindowPos(lower, HWND_BOTTOM, 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
         desktop_level::Watcher::ForegroundChanged(lower);
         SendMessageW(dock.Handle(), desktop_level::Message(), 0, 0);
-        Check(desktop_level::Above(lower, dock.Handle()), "lowered application remains a ceiling");
+        AboveApplication(dock, lower, "lowered application leaves Dock pinned");
         ShowWindow(lower, SW_HIDE);
         desktop_level::Watcher::ForegroundChanged(host);
         SendMessageW(dock.Handle(), desktop_level::Message(), 0, 0);
@@ -491,25 +528,45 @@ int Scenario() {
     desktop_level::Watcher::ForegroundChanged(manager);
     SetWindowPos(manager, HWND_TOP, 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
     SendMessageW(dock.Handle(), desktop_level::Message(), 0, 0);
-    Check(IsWindowVisible(dock.Handle()) && IsWindowVisible(dock.BarHandle()), "own manager covers but never hides the Dock pair");
-    BelowApplication(dock, manager, "switching back to application restores Dock ceiling");
+    AboveApplication(dock, manager, "switching back to manager leaves Dock pinned");
     ShowWindow(manager, SW_HIDE); ShowWindow(managerGlass, SW_HIDE);
 
     SetWindowPos(host, HWND_BOTTOM, 0, 0, 0, 0, flags);
     ShowWindow(browser, SW_SHOWMAXIMIZED);
-    Check(dock.Show(items, true), "show below maximized browser");
+    Check(dock.Show(items, true), "show above maximized browser");
     ShowWindow(browser, SW_MINIMIZE);
     Check(WaitFor([&] { return desktop_level::Above(dock.Handle(), host); }), "minimize returns Dock to desktop");
     ShowWindow(browser, SW_RESTORE);
     SetWindowPos(browser, HWND_BOTTOM, 0, 0, 0, 0, flags);
-    // Maximized or restored, ordinary applications stay above a visible Dock.
-    Check(WaitFor([&] { return IsWindowVisible(dock.Handle())&&IsWindowVisible(dock.BarHandle())&&desktop_level::Above(browser, dock.Handle()); }),
-          "restore event reapplies application ceiling");
+    Check(WaitFor([&] { return dock.LayersVisible() && desktop_level::Above(dock.Handle(), browser); }),
+           "application restore leaves Dock pinned");
     ShowWindow(browser, SW_HIDE);
-    ShowWindow(app, SW_SHOWNOACTIVATE);
-    SetWindowPos(app, HWND_TOPMOST, 0, 0, 0, 0, flags);
-    Check(dock.Show(items, false), "refresh with topmost application");
-    BelowApplication(dock, app, "topmost application never makes Dock topmost");
+    const HWND beforeTopmost = GetForegroundWindow();
+    Check(SetWindowPos(app, HWND_TOPMOST, info.rcMonitor.left, info.rcMonitor.top,
+        info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW), "raise an external topmost window across the Dock");
+    Check(WaitFor([&] { return desktop_level::Above(dock.BarHandle(), app); }), "external topmost raise repairs without an explicit refresh");
+    AboveApplication(dock, app, "topmost application stays below Dock");
+    Check(GetForegroundWindow() == beforeTopmost, "topmost placement repair does not take foreground");
+
+    HWND menu = Window(lume::window_ids::WidgetMenuClass, dock.ScreenBounds());
+    SetWindowPos(menu, HWND_TOPMOST, 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
+    SetWindowPos(app, menu, 0, 0, 0, 0, flags);
+    Check(desktop_level::Above(menu, app) && desktop_level::Above(app, dock.Handle()),
+          "transient menu, covering application, and Dock initially overlap in that order");
+    dock.RefreshDesktopLayer();
+    AboveApplication(dock, app, "application repair occurs within the menu's Z-order ceiling");
+    Check(desktop_level::Above(menu, dock.Handle()), "restack keeps the overlapping menu interactive");
+    {
+        desktop_level::PlacementScope placement(dock.BarHandle());
+        SetWindowPos(dock.BarHandle(), HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+    }
+    Check(!(GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TOPMOST), "fixture demotes the background layer");
+    dock.RefreshDesktopLayer();
+    AboveApplication(dock, app, "restack recovers a demoted background layer");
+    Check(desktop_level::Above(menu, dock.Handle()) && GetForegroundWindow() == beforeTopmost,
+          "repair keeps the menu above the Dock and preserves foreground");
+    DestroyWindow(menu);
     ShowWindow(app, SW_HIDE);
 
     HWND launchpad = Window(L"LumeDockLaunchpad", info.rcWork);
@@ -534,12 +591,12 @@ int Scenario() {
     SetWindowPos(browser, HWND_TOP, 0, 0, 0, 0, flags);
     desktop_level::Watcher::ForegroundChanged(browser);
     SendMessageW(dock.Handle(), DockDesktopLayer::Message, 0, 0);
-    BelowApplication(dock, browser, "returning to a browser restores the normal Dock ceiling");
+    AboveApplication(dock, browser, "returning to a browser leaves Dock pinned");
     DestroyWindow(search); DestroyWindow(launchpad);
     DestroyWindow(view); DestroyWindow(host);
     ShowWindow(browser, SW_SHOWNOACTIVATE);
     Check(dock.Show(items, false), "refresh while desktop host is missing");
-    BelowApplication(dock, browser, "missing host cannot raise Dock over application");
+    AboveApplication(dock, browser, "missing desktop host does not change Dock placement");
     host = Window(L"LumeDockApplicationHost", info.rcMonitor);
     view = Window(L"SHELLDLL_DefView", {0, 0, 1, 1}, WS_CHILD, host);
     ShowWindow(host, SW_SHOWNOACTIVATE);
@@ -573,51 +630,44 @@ int Scenario() {
         }
         policy.foreignForeground=true;policy.fullscreen={info.rcMonitor};Update(policy);
         SendMessageW(dock.Handle(),desktop_level::Message(),0,0);
-        Check(!IsWindowVisible(dock.Handle())&&!IsWindowVisible(dock.BarHandle()),
-              "foreground fullscreen protection still hides the Dock pair");
         SetWindowLongPtrW(browser,GWL_STYLE,WS_POPUP);
         SetWindowPos(browser,HWND_TOP,info.rcMonitor.left,info.rcMonitor.top,
             info.rcMonitor.right-info.rcMonitor.left,info.rcMonitor.bottom-info.rcMonitor.top,
             SWP_FRAMECHANGED|SWP_SHOWWINDOW|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
-        Check(!dock.SummonTemporarily(false) && !IsWindowVisible(dock.Handle()) && !IsWindowVisible(dock.BarHandle()),
-              "mouse-edge summon leaves fullscreen protection active for both Dock layers");
-        Check(dock.SummonTemporarily(),"temporary summon bypasses fullscreen protection");
-        Check(IsWindowVisible(dock.Handle())&&IsWindowVisible(dock.BarHandle())&&
-              (GetWindowLongPtrW(dock.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&
-              (GetWindowLongPtrW(dock.BarHandle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&
-              !Suppressed(dock.Handle())&&!Suppressed(dock.BarHandle())&&
-              desktop_level::Above(dock.Handle(),browser)&&desktop_level::Above(dock.BarHandle(),browser),
-              "summoned Dock layers rise above the fullscreen browser");
-        dock.RestoreDesktopLayer();SendMessageW(dock.Handle(),desktop_level::Message(),0,0);
-        Check(!IsWindowVisible(dock.Handle())&&!IsWindowVisible(dock.BarHandle()),
-              "dismissing summon restores fullscreen protection");
-        ShowWindow(browser,SW_HIDE);
-        policy={};Update(policy);
-        SendMessageW(dock.Handle(),desktop_level::Message(),0,0);
-        Check(IsWindowVisible(dock.Handle())&&IsWindowVisible(dock.BarHandle()),
-              "returning from fullscreen restores Dock without toggling its preference");
-        Check(dock.SummonTemporarily(false) &&
-              (GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
-              (GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TOPMOST),
-              "mouse-edge summon raises both Dock layers outside fullscreen");
+        AboveApplication(dock, browser, "fullscreen leaves Dock pinned without a summon");
+        Check(!dock.SummonTemporarily(false), "edge summon remains disabled during fullscreen");
+        Check(dock.SummonTemporarily() && dock.IsTemporarilySummoned(), "shortcut summon remains available during fullscreen");
         dock.RestoreDesktopLayer();
-        policy.exclusive=true;policy.allDisplays=true;Update(policy);
+        balancedIdle = true;
+        policy.exclusive = true;
+        policy.allDisplays = true;
+        Update(policy);
         SendMessageW(dock.Handle(),desktop_level::Message(),0,0);
-        Check(!IsWindowVisible(dock.Handle())&&!IsWindowVisible(dock.BarHandle()),"exclusive fullscreen protection remains active");
+        AboveApplication(dock, browser, "exclusive and balanced policy leave Dock pinned");
+        Check(!Suppressed(dock.Handle()) && !Suppressed(dock.BarHandle()) &&
+              !ContentOccluded(dock.Handle()) && !ContentOccluded(dock.BarHandle()) &&
+              Surface(dock.BarHandle()) == retainedGlass, "fullscreen policy never retires the Dock material");
+        balancedIdle = false;
         policy={};Update(policy);SendMessageW(dock.Handle(),desktop_level::Message(),0,0);
-        Check(IsWindowVisible(dock.Handle())&&IsWindowVisible(dock.BarHandle()),"exclusive protection exit restores Dock");
+        Check(dock.SummonTemporarily(false), "edge summon resumes after fullscreen");
+        dock.RestoreDesktopLayer();
+        AboveApplication(dock, browser, "Dock stays pinned after leaving fullscreen");
+        ShowWindow(browser, SW_HIDE);
         Stop();contextReader={};
     }
-    Check(WaitFor([&] { return Surface(dock.BarHandle())!=nullptr; },3000),
-          "real glass is recreated after fullscreen suppression");
+    Check(Surface(dock.BarHandle()) != nullptr, "glass worker survives fullscreen and balanced transitions");
     dock.Stop();
     Check(!dock.Visible() && !IsWindow(dock.Handle()), "stop retires windows and event hooks");
     Check(dock.Show(items, true), "restart reattaches layer watcher");
     dock.Stop();
     ShowWindow(app, SW_MINIMIZE);
-    Check(dock_sources::FocusWindow(reinterpret_cast<std::uint64_t>(app)) && !IsIconic(app),
+    const auto appHandle = reinterpret_cast<std::uint64_t>(app);
+    dock_sources::FocusWindow(appHandle);
+    Check(WaitFor([&] { return !IsIconic(app); }, 1500),
           "preview selection restores the selected external window");
-    Check(dock_sources::FocusWindow(reinterpret_cast<std::uint64_t>(app)) && !IsIconic(app),
+    dock_sources::FocusWindow(appHandle);
+    Pump(40);
+    Check(!IsIconic(app),
           "selecting the same preview again never minimizes it");
     std::string executable;
     for (const auto& window : dock_sources::ProgramWindows())
@@ -646,13 +696,16 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 1 && wcscmp(argv[1], L"--live-idle") == 0) return LiveIdle(false);
     if (argc > 1 && wcscmp(argv[1], L"--live-idle-fixture") == 0) return LiveIdle(true);
     if (argc > 1 && wcscmp(argv[1], L"--live-idle-frosted") == 0) return LiveIdle(true, true);
-    if (argc > 1 && wcscmp(argv[1], L"--application") == 0) {
-        Window(L"LumeProbeExternalApplication", {0, 0, 800, 600}, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    if (argc > 1 && (wcscmp(argv[1], L"--application") == 0 || wcscmp(argv[1], L"--second-application") == 0)) {
+        const auto name = wcscmp(argv[1], L"--application") == 0 ? L"LumeProbeExternalApplication" : L"LumeProbeSecondApplication";
+        Window(name, {0, 0, 800, 600}, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) { TranslateMessage(&message); DispatchMessageW(&message); }
         return 0;
     }
     if (argc > 1 && wcscmp(argv[1], L"--scenario") == 0) return Scenario();
+    if (argc > 1 && wcscmp(argv[1], L"--activation-scenario") == 0) return ActivationScenario();
+    const bool activationOnly = argc > 1 && wcscmp(argv[1], L"--activation-only") == 0;
     const std::wstring name = L"LumeDockApplicationTest-" + std::to_wstring(GetCurrentProcessId());
     HDESK desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
     Check(desktop != nullptr, "create isolated desktop");
@@ -662,13 +715,19 @@ int wmain(int argc, wchar_t** argv) {
         HANDLE map=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,512,checkpointName.c_str());
         char* last=map?static_cast<char*>(MapViewOfFile(map,FILE_MAP_READ,0,0,512)):nullptr;
         SetEnvironmentVariableW(L"LUME_TEST_LAYER_CHECKPOINT",checkpointName.c_str());
-        Child scenario(L"--scenario", std::wstring(L"WinSta0\\") + name);
+        const auto mode = activationOnly ? L"--activation-scenario" : L"--scenario";
+        Child scenario(mode, std::wstring(L"WinSta0\\") + name);
         SetEnvironmentVariableW(L"LUME_TEST_LAYER_CHECKPOINT",nullptr);
         const bool finished=WaitForSingleObject(scenario.process.hProcess, 25000) == WAIT_OBJECT_0;
         if(!finished&&last)std::fprintf(stderr,"last scenario checkpoint: %s\n",last);
         if(last)UnmapViewOfFile(last);if(map)CloseHandle(map);
         Check(finished, "scenario finishes within timeout");
         Check(GetExitCodeProcess(scenario.process.hProcess, &code), "read scenario result");
+    }
+    if (code == 0 && !activationOnly) {
+        Child activation(L"--activation-scenario", std::wstring(L"WinSta0\\") + name);
+        Check(WaitForSingleObject(activation.process.hProcess, 12000) == WAIT_OBJECT_0, "activation scenario finishes within timeout");
+        Check(GetExitCodeProcess(activation.process.hProcess, &code), "read activation scenario result");
     }
     CloseDesktop(desktop);
     return static_cast<int>(code);

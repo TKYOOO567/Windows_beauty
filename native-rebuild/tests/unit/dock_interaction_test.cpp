@@ -162,6 +162,9 @@ void Scenario(bool visual) {
     Check(popup && IsWindowVisible(popup) && Title(popup).find(L"1 个窗口") != std::wstring::npos,
         "single running window has a visible preview and count");
     Check(!(GetWindowLongPtrW(popup, GWL_EXSTYLE) & WS_EX_TRANSPARENT), "preview receives clicks");
+    Check((GetWindowLongPtrW(popup, GWL_EXSTYLE) & (WS_EX_TOPMOST | WS_EX_NOACTIVATE)) ==
+          (WS_EX_TOPMOST | WS_EX_NOACTIVATE) && GetWindow(popup, GW_OWNER) == dock.Handle(),
+          "preview inherits the pinned Dock layer before any summon");
     Check(dock.SummonTemporarily(), "summon Dock for a preview");
     SendMessageW(dock.Handle(), WM_CANCELMODE, 0, 0);
     Hover(dock, 5); Pump(250);

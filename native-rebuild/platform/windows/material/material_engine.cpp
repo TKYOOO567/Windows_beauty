@@ -42,6 +42,7 @@
 #include "glass-wake.h"
 #include "glass-interaction.h"
 #include "studio-shape.h"
+#include "surface-z-order.h"
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -265,8 +266,8 @@ LRESULT CALLBACK SurfaceWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
     if (glass && !glass->stop && glass->frameReady && IsWindowVisible(glass->owner) && !IsIconic(glass->owner) &&
         !GetPropW(glass->owner,lume::window_ids::LayerSuppressedProp)) {
       lume::platform::windows::desktop_peek::SyncFromOwner(hwnd, glass->owner);
-      SetWindowPos(hwnd, SurfaceInsertAfter(glass->owner, hwnd), 0, 0, 0, 0,
-                   SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+      lume::surface_z_order::PlaceBelow(hwnd, SurfaceInsertAfter(glass->owner, hwnd),
+                                       SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
     } else ShowWindow(hwnd, SW_HIDE);
     return 0;
   }
@@ -1552,7 +1553,10 @@ bool InitializeAndRun(GlassInstance* glass) {
       constexpr UINT flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER;
       // The standby window is still hidden wherever it was last used, which can be
       // above the owner. Order it first: once registered it counts as the owner's glass.
-      SetWindowPos(frameCanvas->window, anchor, 0, 0, 0, 0, flags);
+      if (!lume::surface_z_order::PlaceBelow(frameCanvas->window, anchor, flags)) {
+        glass->lastError = E_FAIL;
+        break;
+      }
       auto batch = BeginDeferWindowPos(2);
       if (batch) batch = DeferWindowPos(batch, activeCanvas->window, nullptr, 0, 0, 0, 0,
           flags | SWP_HIDEWINDOW | SWP_NOZORDER);
@@ -1599,9 +1603,9 @@ bool InitializeAndRun(GlassInstance* glass) {
         !GetPropW(glass->owner,lume::window_ids::LayerSuppressedProp)) {
       lume::platform::windows::desktop_peek::SyncFromOwner(glass->surface, glass->owner);
       const HWND anchor = SurfaceInsertAfter(glass->owner, glass->surface);
-      if (!IsWindowVisible(glass->surface) || GetWindow(anchor, GW_HWNDNEXT) != glass->surface)
-        SetWindowPos(glass->surface, anchor, 0, 0, 0, 0,
-                     SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+      if (!IsWindowVisible(glass->surface) || !lume::surface_z_order::DirectlyBelow(glass->surface, anchor))
+        lume::surface_z_order::PlaceBelow(glass->surface, anchor,
+                                         SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
     } else if (IsWindowVisible(glass->surface)) {
       ++glass->surfaceHides;
       ShowWindow(glass->surface, SW_HIDE);

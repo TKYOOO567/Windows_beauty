@@ -135,8 +135,23 @@ struct Entry {
     bool aboveApplications = false, hideFullscreen = true;
     bool contentOccluded = false;
     bool fullscreenBypass = false;
+    bool alwaysOnTop = false;
 };
 inline thread_local std::unordered_map<HWND, Entry> windows;
+inline bool AlwaysOnTop(const Entry& entry) {
+    const Entry* current = &entry;
+    for (unsigned depth = 0; depth < 8; ++depth) {
+        if (current->alwaysOnTop) return true;
+        const auto parent = windows.find(current->owner);
+        if (parent == windows.end()) break;
+        current = &parent->second;
+    }
+    return false;
+}
+inline bool AlwaysOnTop(HWND window) {
+    const auto found = windows.find(window);
+    return found != windows.end() && AlwaysOnTop(found->second);
+}
 inline const Entry* IslandPolicy(const Entry& entry) {
     const Entry* current=&entry;
     for(unsigned depth=0;depth<8;++depth) {
@@ -148,6 +163,7 @@ inline const Entry* IslandPolicy(const Entry& entry) {
     return nullptr;
 }
 inline bool Overlay(const Entry& entry) {
+    if (AlwaysOnTop(entry)) return true;
     const auto* island=IslandPolicy(entry);
     return island && island->aboveApplications;
 }
@@ -158,7 +174,8 @@ inline bool Registered(HWND window) {
     return window && GetPropW(window, lume::window_ids::LayerRoleProp) != nullptr;
 }
 inline bool ResidentDesktop(const Entry& entry) {
-    return !entry.owner && (entry.kind == Kind::Desktop || (entry.kind == Kind::Island && !Overlay(entry)));
+    return !entry.owner && (entry.kind == Kind::Desktop ||
+        (entry.kind == Kind::Island && (!Overlay(entry) || entry.alwaysOnTop)));
 }
 inline bool WantsDesktop(HWND window) {
     const auto found = windows.find(window);
@@ -189,6 +206,7 @@ inline bool Blocked(HWND window, const Entry& entry, const Context& state, const
     if (!enabled || entry.kind == Kind::ExplicitTool || entry.fullscreenBypass) return false;
     if (entry.owner && (!IsWindow(entry.owner) || Suppressed(entry.owner))) return true;
     if (entry.owner && entry.kind == Kind::Popup && !IsWindowVisible(entry.owner)) return true;
+    if (AlwaysOnTop(entry)) return false;
     RECT bounds{}; if(proposed)bounds=*proposed;else GetWindowRect(window, &bounds);
     if (IsRectEmpty(&bounds) && entry.owner) GetWindowRect(entry.owner, &bounds);
     const auto* island=IslandPolicy(entry);
@@ -215,7 +233,7 @@ inline UINT ContentVisibilityMessage() { static const UINT value = RegisterWindo
 inline bool ContentOccluded(HWND window) {
     if (!enabled || !context.foreignForeground || IsRectEmpty(&context.foregroundBounds)) return false;
     const auto found = windows.find(window);
-    if (found == windows.end()) return false;
+    if (found == windows.end() || AlwaysOnTop(found->second)) return false;
     const Entry* entry=&found->second;
     for(unsigned depth=0;entry->owner&&depth<8;++depth) {
         const auto owner=windows.find(entry->owner);if(owner==windows.end())return false;entry=&owner->second;
@@ -364,12 +382,16 @@ inline LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM w, LPARAM l,
     }
     return DefSubclassProc(window, message, w, l);
 }
-inline bool Register(HWND window, Kind kind, HWND owner = nullptr, bool aboveApplications = false, bool hideFullscreen = true) {
+inline bool Register(HWND window, Kind kind, HWND owner = nullptr, bool aboveApplications = false,
+                     bool hideFullscreen = true, bool alwaysOnTop = false) {
     if (!window || GetWindowThreadProcessId(window, nullptr) != GetCurrentThreadId()) return false;
     if (windows.count(window)) return true;
     if (!SetWindowSubclass(window, Procedure, 0x4c5952, 0)) return false;
-    const auto inserted=windows.emplace(window, Entry{kind,owner,IsWindowVisible(window)!=FALSE,false,false,
-        kind==Kind::Island&&aboveApplications,hideFullscreen});
+    Entry entry{kind, owner, IsWindowVisible(window) != FALSE, false};
+    entry.aboveApplications = kind == Kind::Island && aboveApplications;
+    entry.hideFullscreen = hideFullscreen;
+    entry.alwaysOnTop = alwaysOnTop;
+    const auto inserted = windows.emplace(window, entry);
     SetPropW(window, lume::window_ids::LayerRoleProp, reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(kind) + 1));
     // Aero Peek previews another application by fading ordinary windows. The
     // Dock, widgets and their display companions remain part of the desktop,

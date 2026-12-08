@@ -244,10 +244,10 @@ int main(int argc, char** argv) {
     const int margin = MulDiv(static_cast<int>(DockWindow::BottomMargin), static_cast<int>(GetDpiForWindow(dock.Handle())), 96);
     Check(std::abs(bounds.bottom - (monitor.rcWork.bottom - margin)) <= 1, "bar sits just above the work area bottom");
     Check(std::abs((bounds.left + bounds.right) / 2 - (monitor.rcWork.left + monitor.rcWork.right) / 2) <= 1, "bar is centred");
-    Check(!(GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST), "dock is not topmost");
+    Check((GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+          (GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TOPMOST), "Dock pair is topmost");
     Check(desktop_level::IsDesktopWidget(dock.Handle()) && desktop_level::IsDesktopWidget(dock.BarHandle()),
           "both dock layers join the desktop widget layer");
-    // This test runs on the live desktop, where a maximized window hides the Dock.
     const auto pairOrdered = [&] {
         if (!IsWindowVisible(dock.Handle())) return !IsWindowVisible(dock.BarHandle());
         HWND below = GetWindow(dock.Handle(), GW_HWNDNEXT);
@@ -258,10 +258,9 @@ int main(int argc, char** argv) {
     // Explorer can temporarily hide a layered window during a desktop-host
     // restart. A desktop-level restack must recover both Dock layers without
     // requiring DockSession or the process to be restarted.
-    const bool covered = !IsWindowVisible(dock.Handle());  // by a maximized window
     ShowWindow(dock.Handle(), SW_HIDE);
     ShowWindow(dock.BarHandle(), SW_HIDE);
-    Check(covered || !dock.LayersVisible(), "hidden native Dock layers are detectable");
+    Check(!dock.LayersVisible(), "hidden native Dock layers are detectable");
     SendMessageW(dock.Handle(), desktop_level::Message(), 0, 0);
     Check(dock.LayersVisible(), "desktop restack re-shows hidden Dock layers");
     Check(pairOrdered(), "restack keeps the glass immediately below icons");

@@ -588,7 +588,6 @@ struct DockSession::Impl {
     }
     bool Refresh(bool force = false) {
         if (!ready) return false;
-        if (gameIdle && !force && !summoned) return true;
         bool inventoryChanged = false;
         const auto now = GetTickCount64();
         if (force || now - checkedScreens >= 1000) {
@@ -699,7 +698,6 @@ struct DockSession::Impl {
         POINT cursor{};
         if (GetCursorPos(&cursor)) for (std::size_t slot = 0; slot < projected.size(); ++slot)
             if (PtInRect(&projected[slot].bounds, cursor)) { activeSlot = slot; break; }
-        if (gameIdle) Refresh(true);
         RaiseDock(activeSlot, true);
     }
     void BeginEdgeSummon() {
@@ -780,7 +778,7 @@ struct DockSession::Impl {
         if (current == this) current = nullptr;
     }
     static void CALLBACK WindowEvent(HWINEVENTHOOK, DWORD event, HWND window, LONG object, LONG child, DWORD, DWORD) {
-        if (!current || current->gameIdle || !current->helper || object != OBJID_WINDOW || child != CHILDID_SELF || !window) return;
+        if (!current || !current->helper || object != OBJID_WINDOW || child != CHILDID_SELF || !window) return;
         if (GetAncestor(window, GA_PARENT) != GetDesktopWindow()) return;
         const bool minimize = event == EVENT_SYSTEM_MINIMIZESTART || event == EVENT_SYSTEM_MINIMIZEEND;
         SetTimer(current->helper, SettleTimer, minimize ? 40 : 250, nullptr);
@@ -882,7 +880,6 @@ struct DockSession::Impl {
         if (idle) {
             if (prefs.summonMode == dock::SummonMode::Edge) EndSummon();
             KillTimer(helper,PollTimer);
-            KillTimer(helper,SettleTimer);
             KillTimer(helper,PrepareTimer);
             launchpad.Hide();
             collectionPopup.Hide();

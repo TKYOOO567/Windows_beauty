@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include "platform/windows/lume_window_ids.h"
+#include "platform/windows/material/surface-z-order.h"
 #include "platform/windows/widget_ui/window_layer_policy.h"
 #include <cwchar>
 
@@ -59,6 +60,46 @@ inline HWND SurfaceOwner(HWND window) {
     if (const auto owner = GetPropW(window, lume::window_ids::GlassSurfaceOwnerProp)) return reinterpret_cast<HWND>(owner);
     return reinterpret_cast<HWND>(GetPropW(window, lume::window_ids::DesktopCompanionOwnerProp));
 }
+using lume::surface_z_order::IsTopmost;
+inline bool OverlapsVisibleTopmost(HWND window, const RECT& bounds) {
+    if (!IsTopmost(window) || !IsWindowVisible(window) || IsIconic(window)) return false;
+    RECT other{};
+    if (!GetWindowRect(window, &other) || !window_layer::Intersects(bounds, other)) return false;
+    DWORD cloaked = 0;
+    return FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) || !cloaked;
+}
+inline bool ProtectedOverlay(HWND window) {
+    return lume::window_ids::IsClass(window, L"#32768") ||
+        lume::window_ids::IsClass(window, lume::window_ids::WidgetMenuClass) ||
+        window_layer::ShellSurface(window);
+}
+inline HWND TopmostInsertAfter(HWND window, HWND companion = nullptr) {
+    RECT bounds{};
+    if (!GetWindowRect(window, &bounds)) return HWND_TOPMOST;
+    RECT other{};
+    if (companion && GetWindowRect(companion, &other)) UnionRect(&bounds, &bounds, &other);
+    HWND anchor = HWND_TOPMOST;
+    for (HWND top = GetTopWindow(nullptr); top; top = GetWindow(top, GW_HWNDNEXT)) {
+        if (top != window && top != companion && OverlapsVisibleTopmost(top, bounds) && ProtectedOverlay(top))
+            anchor = top;
+    }
+    return anchor;
+}
+inline bool NeedsTopmostPlacement(HWND window) {
+    if (!window) return false;
+    if (!IsTopmost(window)) return true;
+    RECT bounds{};
+    if (!GetWindowRect(window, &bounds) || IsRectEmpty(&bounds)) return false;
+    for (HWND above = GetWindow(window, GW_HWNDPREV); above; above = GetWindow(above, GW_HWNDPREV)) {
+        if (!OverlapsVisibleTopmost(above, bounds)) continue;
+        // Anything further up lies above this system ceiling and cannot be
+        // crossed while the overlapping shell overlay or menu is open.
+        if (ProtectedOverlay(above)) return false;
+        const HWND owner = SurfaceOwner(above);
+        if (!window_layer::AlwaysOnTop(owner ? owner : above)) return true;
+    }
+    return false;
+}
 // Lume's desktop layer: its widgets, their glass surfaces and display
 // windows, which sit right below each owner. Hidden windows do not separate the layer.
 inline bool InDesktopLayer(HWND window) {
@@ -91,7 +132,7 @@ inline HWND BandCeiling(HWND window, HWND host) {
     if (!host) return nullptr;
     const auto band = BandOf(window);
     for (HWND above = GetWindow(host, GW_HWNDPREV); above && InDesktopLayer(above); above = GetWindow(above, GW_HWNDPREV)) {
-        if (!IsWindowVisible(above) || SameFamily(window, above)) continue;
+        if (!IsWindowVisible(above) || IsTopmost(above) || SameFamily(window, above)) continue;
         if (BandOf(above) > band) return above;
     }
     return nullptr;
@@ -102,7 +143,8 @@ inline bool BandViolated(HWND window, HWND host) {
     const auto band = BandOf(window);
     for (HWND above = GetWindow(host, GW_HWNDPREV); above && above != window && InDesktopLayer(above);
          above = GetWindow(above, GW_HWNDPREV))
-        if (IsWindowVisible(above) && !SameFamily(window, above) && BandOf(above) > band) return true;
+        if (IsWindowVisible(above) && !IsTopmost(above) && !SameFamily(window, above) &&
+            BandOf(above) > band) return true;
     return false;
 }
 // An application window (Lume's manager included) lies over part of `window`.
@@ -222,7 +264,7 @@ inline void KeepOwnedGlassBelow(HWND owner) {
     HWND above = owner;
     for (const HWND surface : {search.display, search.glass}) {
         if (!surface || !IsWindowVisible(surface)) continue;
-        if (GetWindow(above, GW_HWNDNEXT) != surface) {
+        if (!lume::surface_z_order::DirectlyBelow(surface, above)) {
             const bool otherThread = GetWindowThreadProcessId(surface, nullptr) != GetCurrentThreadId();
             if (surface == search.glass && otherThread) {
                 // WGC can block this worker in a compositor RPC. Waiting for
@@ -236,8 +278,8 @@ inline void KeepOwnedGlassBelow(HWND owner) {
                         RemovePropW(surface, lume::window_ids::GlassRestackPendingProp);
                 }
             } else {
-                SetWindowPos(surface, above, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER |
+                lume::surface_z_order::PlaceBelow(surface, above,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW |
                     (otherThread ? SWP_ASYNCWINDOWPOS : 0));
             }
         }
@@ -246,6 +288,7 @@ inline void KeepOwnedGlassBelow(HWND owner) {
 }
 // Set while Place() restacks, so Changing() lets that move through.
 inline thread_local HWND placingWindow = nullptr;
+inline thread_local HWND placingCompanion = nullptr;
 // Retained for existing callers; selection never grants cross-application order.
 inline thread_local HWND selectedWidget = nullptr;
 inline void RequestAll(bool immediate = false);
@@ -253,7 +296,8 @@ inline void RequestAll(bool immediate = false);
 // Select() authorize only their own HWND, including during nested messages.
 inline void Changing(LPARAM l) {
     auto* position = reinterpret_cast<WINDOWPOS*>(l);
-    if (position && position->hwnd != placingWindow && !(position->flags & SWP_NOZORDER))
+    if (position && position->hwnd != placingWindow && position->hwnd != placingCompanion &&
+        !(position->flags & SWP_NOZORDER))
         position->flags |= SWP_NOZORDER;
 }
 // An owned popup (search box, title editor) sits directly above its owner,
@@ -265,9 +309,13 @@ inline void KeepAbove(HWND popup, HWND owner) {
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 struct PlacementScope {
-    HWND previous;
-    explicit PlacementScope(HWND current) : previous(placingWindow) { placingWindow = current; }
-    ~PlacementScope() { placingWindow = previous; }
+    HWND previous, previousCompanion;
+    explicit PlacementScope(HWND current, HWND companion = nullptr)
+        : previous(placingWindow), previousCompanion(placingCompanion) {
+        placingWindow = current;
+        placingCompanion = companion;
+    }
+    ~PlacementScope() { placingWindow = previous; placingCompanion = previousCompanion; }
 };
 // raise: move to the top of the window's band even when it already sits in it.
 inline void Place(HWND window, bool show, bool raise = false);
@@ -376,6 +424,12 @@ inline void Place(HWND window, bool show, bool raise) {
     // not reorder that owner group as a side effect of moving a glass/widget.
     const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER |
                        (show ? SWP_SHOWWINDOW : 0);
+    if (window_layer::AlwaysOnTop(window)) {
+        if (show || NeedsTopmostPlacement(window))
+            SetWindowPos(window, TopmostInsertAfter(window), 0, 0, 0, 0, flags);
+        KeepOwnedGlassBelow(window);
+        return;
+    }
     const HWND host = Host();
     if (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST)
         SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, flags & ~SWP_SHOWWINDOW);
@@ -396,7 +450,7 @@ inline void Place(HWND window, bool show, bool raise) {
         HWND anchor = nullptr, first = nullptr;
         for (HWND above = GetWindow(host, GW_HWNDPREV); above; above = GetWindow(above, GW_HWNDPREV)) {
             if (SameFamily(window, above)) continue;
-            if (!IsWindowVisible(above)) continue;
+            if (!IsWindowVisible(above) || IsTopmost(above)) continue;
             if (!first) first = above;
             DWORD pid = 0;
             GetWindowThreadProcessId(above, &pid);
@@ -435,7 +489,8 @@ inline void Place(HWND window, bool show, bool raise) {
             // the manager even though its layer slot was below it. Show it
             // explicitly below the ceiling (or its previous upper neighbor)
             // instead, so a recovery never changes the layer.
-            const HWND anchor = ceiling ? ceiling : GetWindow(window, GW_HWNDPREV);
+            const HWND previous = GetWindow(window, GW_HWNDPREV);
+            const HWND anchor = ceiling ? ceiling : IsTopmost(previous) ? HWND_TOP : previous;
             RequestPlacement(window, anchor, flags | SWP_SHOWWINDOW, host);
         } else if (show) {
             RequestPlacement(window, nullptr, flags | SWP_NOZORDER, host);

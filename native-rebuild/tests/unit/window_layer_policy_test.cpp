@@ -102,6 +102,73 @@ void PopupContentOcclusion(){
           "uncovered desktop content resumes when the foreground no longer covers it");
     Stop();contextReader={};DestroyWindow(widget);
 }
+void AlwaysOnTopSurfaces() {
+    using namespace window_layer;
+    constexpr DWORD passive = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    constexpr UINT restack = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    const RECT screen{0, 0, 800, 600};
+    const HWND app = Make(L"LumePinnedAppFixture", screen, passive);
+    const HWND widget = Make(L"LumePinnedOrdinaryDesktopFixture", {50, 60, 250, 130}, passive);
+    const HWND dock = Make(L"LumePinnedDockFixture", {100, 460, 700, 575}, passive);
+    const HWND bar = Make(L"LumePinnedBarFixture", {100, 495, 700, 575}, passive);
+    const HWND glass = Make(L"LumePinnedGlassFixture", {100, 495, 700, 575}, passive);
+    const HWND island = Make(L"LumePinnedIslandFixture", {250, 20, 550, 65}, passive);
+    const HWND popup = Make(L"LumePinnedPopupFixture", {100, 430, 250, 510}, passive);
+    Check(Register(widget, Kind::Desktop) &&
+          Register(dock, Kind::Desktop, nullptr, false, true, true) &&
+          Register(bar, Kind::Desktop, dock) &&
+          Register(island, Kind::Island, nullptr, false, true, true) &&
+          Register(popup, Kind::Popup, dock), "register pinned roots and their companions");
+    Check(AlwaysOnTop(bar) && AlwaysOnTop(popup) && !AlwaysOnTop(widget),
+          "permanent placement follows the owner chain");
+    const HWND foreground = GetForegroundWindow();
+    SetWindowPos(dock, HWND_TOPMOST, 0, 0, 0, 0, restack);
+    lume::surface_z_order::PlaceBelow(bar, dock, restack | SWP_SHOWWINDOW);
+    SetPropW(glass, lume::window_ids::GlassSurfaceOwnerProp, bar);
+    desktop_level::KeepOwnedGlassBelow(bar);
+    SetWindowPos(island, HWND_TOPMOST, 0, 0, 0, 0, restack);
+    Check(desktop_level::IsTopmost(dock) && desktop_level::IsTopmost(bar) && desktop_level::IsTopmost(glass) &&
+          desktop_level::Above(dock, bar) && desktop_level::Above(bar, glass) &&
+          desktop_level::Above(glass, app) && desktop_level::Above(island, app),
+          "glass enters the same topmost band below its controls");
+    Context simulated;
+    simulated.foreground = app;
+    simulated.foreignForeground = true;
+    simulated.foregroundBounds = screen;
+    simulated.fullscreen = {screen};
+    simulated.exclusive = simulated.allDisplays = true;
+    contextReader = [&] { return simulated; };
+    balancedPolicy = [](const Context&) { return true; };
+    Start();
+    Pump();
+    Check(balancedIdle && Suppressed(widget), "ordinary widgets retain fullscreen and balanced protection");
+    for (const HWND pinned : {dock, bar, island, popup})
+        Check(ContentVisible(pinned) && !Suppressed(pinned), "pinned components remain visible over fullscreen");
+    SetWindowPos(app, HWND_TOPMOST, 0, 0, 0, 0, restack);
+    Check(desktop_level::NeedsTopmostPlacement(dock) && desktop_level::NeedsTopmostPlacement(island),
+          "a covering application can trigger re-placement without foreground activation");
+    const HWND menu = Make(lume::window_ids::WidgetMenuClass, screen, passive | WS_EX_TOPMOST);
+    SetWindowPos(menu, HWND_TOPMOST, 0, 0, 0, 0, restack);
+    Check(desktop_level::TopmostInsertAfter(island) == menu &&
+          desktop_level::NeedsTopmostPlacement(island), "repair locates the protected overlay above the app");
+    SetWindowPos(island, desktop_level::TopmostInsertAfter(island), 0, 0, 0, 0, restack);
+    Check(desktop_level::Above(menu, island) && desktop_level::Above(island, app),
+          "repair rises above the application under the protected overlay");
+    SetWindowPos(app, HWND_TOPMOST, 0, 0, 0, 0, restack);
+    Check(!desktop_level::NeedsTopmostPlacement(island), "repair waits when the overlay is below the app");
+    DestroyWindow(menu);
+    SetWindowPos(app, nullptr, 810, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Check(!desktop_level::NeedsTopmostPlacement(dock) && !desktop_level::NeedsTopmostPlacement(island),
+          "unrelated topmost windows do not trigger another raise");
+    ShowWindow(dock, SW_HIDE);
+    Refresh();
+    Pump();
+    Check(Suppressed(popup) && !IsWindowVisible(popup), "an overlay popup follows explicit owner hiding");
+    Check(GetForegroundWindow() == foreground, "pinning a component does not take the foreground");
+    Stop();
+    contextReader = {};
+    for (const HWND window : {popup, island, glass, bar, dock, widget, app}) DestroyWindow(window);
+}
 void DesktopPeekScenario(){
     using namespace window_layer;
     HWND desktop=Make(L"LumeNativeDesktopPeekRoot",{30,30,230,200});
@@ -615,7 +682,7 @@ int main(){
     wchar_t name[80]{};swprintf_s(name,L"LumeLayerPolicy-%lu",GetCurrentProcessId());
     HDESK desktop=CreateDesktopW(name,nullptr,nullptr,0,GENERIC_ALL,nullptr);
     if(!desktop)return 2;
-    std::thread test([&]{if(!SetThreadDesktop(desktop)){++failures;return;}BalancedGames();FullscreenProtectionDisabled();PopupContentOcclusion();DesktopPeekScenario();BlockedMaterialRestackScenario();ShellTransitionScenario();MaximizedWorkAreaTransitionScenario();FullscreenInputReleaseScenario();Scenario();DesktopRestoreScenario();DesktopMenuScenario();ImmediateRestackScenario();});test.join();CloseDesktop(desktop);
+    std::thread test([&]{if(!SetThreadDesktop(desktop)){++failures;return;}BalancedGames();FullscreenProtectionDisabled();PopupContentOcclusion();AlwaysOnTopSurfaces();DesktopPeekScenario();BlockedMaterialRestackScenario();ShellTransitionScenario();MaximizedWorkAreaTransitionScenario();FullscreenInputReleaseScenario();Scenario();DesktopRestoreScenario();DesktopMenuScenario();ImmediateRestackScenario();});test.join();CloseDesktop(desktop);
     if(!failures)std::puts("PASS isolated display policy: fullscreen, multimonitor, families, late callbacks and application ceilings");
     return failures?1:0;
 }

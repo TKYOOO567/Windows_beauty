@@ -162,7 +162,7 @@ struct DockWindow::Impl {
         table.bar = HandleToLong(bar);
         table.icons = HandleToLong(icons);
         table.edge = static_cast<LONG>(look.edge);
-        if (visible && !desktopLayer.Covered() && layoutX.size() == items.size()) {
+        if (visible && layoutX.size() == items.size()) {
             auto add = [&](LONG kind, ULONGLONG key, RECT r, LONG area = 0) {
                 if (key && table.count < dock_animation::Capacity)
                     table.slots[table.count++] = {kind, area, key, r.left, r.top, r.right, r.bottom};
@@ -201,7 +201,7 @@ struct DockWindow::Impl {
         }
         InterlockedIncrement(&slots->sequence);
         LONG count = 0;
-        const bool shown = visible && !desktopLayer.Covered() && layoutX.size() == items.size();
+        const bool shown = visible && layoutX.size() == items.size();
         for (std::size_t i = 0; shown && i < items.size() && count < dock_slots::Capacity; ++i) {
             const auto& item = items[i];
             dock_slots::Slot slot{};
@@ -325,13 +325,13 @@ struct DockWindow::Impl {
     bool Create() {
         if (icons) return true;
         if (!Register(IconClass) || !Register(BarClass)) return false;
-        bar = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, BarClass, L"Lume Dock",
+        bar = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST, BarClass, L"Lume Dock",
                               WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, this);
-        icons = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, IconClass, L"Lume Dock", WS_POPUP,
+        icons = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, IconClass, L"Lume Dock", WS_POPUP,
                                 0, 0, 1, 1, nullptr, nullptr, instance, this);
         if (!bar || !icons) { Stop(); return false; }
-        if(!window_layer::Register(icons,window_layer::Kind::Desktop)||
-           !window_layer::Register(bar,window_layer::Kind::Desktop,icons)){Stop();return false;}
+        if (!window_layer::Register(icons, window_layer::Kind::Desktop, nullptr, false, true, true) ||
+            !window_layer::Register(bar, window_layer::Kind::Desktop, icons, false, true, true)) { Stop(); return false; }
         desktopLayer.Start(icons, bar);
         iconCanvas = std::make_unique<WidgetCanvas>();
         barCanvas = std::make_unique<WidgetCanvas>();
@@ -520,16 +520,7 @@ struct DockWindow::Impl {
         // Explorer can hide either layered window during a desktop-host
         // restart. Reinsert both windows as one pair and explicitly show
         // them so a refresh can recover without restarting Lume.
-        const bool wasCovered = desktopLayer.Covered();
         desktopLayer.Place();
-        if (desktopLayer.Covered() == wasCovered) return;
-        if (desktopLayer.Covered()) {
-            // Fullscreen protection: release the glass too.
-            hovering = false;
-            HidePreview();
-            material.Detach();
-            lastMaterial = {};
-        } else if (Paint()) desktopLayer.Place();  // The new glass surface joins the pair.
     }
     bool Show(std::vector<dock::Item> next, const DockAppearance& nextLook) {
         if (!Create()) return false;
@@ -685,7 +676,7 @@ struct DockWindow::Impl {
             return false;
         }
         PublishSlots();
-        if (look.transparent || desktopLayer.Covered()) return true;  // "无": no glass under the icons
+        if (look.transparent) return true;  // "无": no glass under the icons
         LumeMaterialParameters p;
         std::memset(&p, 0, sizeof(p));
         p.size = sizeof(p);
@@ -940,15 +931,11 @@ struct DockWindow::Impl {
             std::clamp(left, info.rcWork.left + 8, std::max(info.rcWork.left + 8, info.rcWork.right - w - 8)),
             std::clamp(top, info.rcWork.top + 8, std::max(info.rcWork.top + 8, info.rcWork.bottom - h - 8))};
         if (!previewSurface.Upload(previewBitmap)) { HidePreview(); return; }
-        if (opening) {
-            window_layer::SetFullscreenBypass(preview, desktopLayer.FullscreenBypass());
-            if (!reducedMotion) previewSlideStart = AnimationSeconds();
-        }
+        if (opening && !reducedMotion) previewSlideStart = AnimationSeconds();
         PresentPreviewFrame();
         if (previewIndex == None) return;
         if (opening) {
-            const bool summoned = desktopLayer.Summoned();
-            SetWindowPos(preview, summoned ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+            SetWindowPos(preview, HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
         }
         if (previewSlideStart) Animate();
@@ -995,7 +982,6 @@ struct DockWindow::Impl {
     }
     void UpdateThumbnails(POINT barOrigin) {
         std::map<std::uint64_t, bool> live;
-        const bool show = !desktopLayer.Covered();
         for (const auto i : order) {
             const auto& item = items[i];
             if (!item.window || i == dragged) continue;
@@ -1015,7 +1001,7 @@ struct DockWindow::Impl {
             const RECT shown{static_cast<LONG>(std::lround(Px(box.x))) + dx, static_cast<LONG>(std::lround(Px(box.y))) + dy,
                              static_cast<LONG>(std::lround(Px(box.x + box.width))) + dx,
                              static_cast<LONG>(std::lround(Px(box.y + box.height))) + dy};
-            const bool visibleNow = show && !cover && !snapshot && shown.right > shown.left + 1 && shown.bottom > shown.top + 1;
+            const bool visibleNow = !cover && !snapshot && shown.right > shown.left + 1 && shown.bottom > shown.top + 1;
             if (visibleNow == t.visible && EqualRect(&shown, &t.shown)) continue;
             DWM_THUMBNAIL_PROPERTIES p{};
             p.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
@@ -1735,10 +1721,7 @@ bool DockWindow::OwnsInputWindow(HWND window) const {
 }
 bool DockWindow::ContainsPreviewPoint(POINT screen) const { return impl_->ContainsPreviewPoint(screen); }
 void DockWindow::RestoreDesktopLayer() {
-    if (impl_->desktopLayer.Summoned() && impl_->preview) {
-        impl_->HidePreview();
-        window_layer::SetFullscreenBypass(impl_->preview, false);
-    }
+    if (impl_->desktopLayer.Summoned() && impl_->preview) impl_->HidePreview();
     impl_->desktopLayer.Restore();
 }
 void DockWindow::RequestPaint() {
@@ -1749,9 +1732,8 @@ HWND DockWindow::BarHandle() const { return impl_->bar; }
 bool DockWindow::Visible() const { return impl_->visible; }
 void DockWindow::RefreshDesktopLayer() { impl_->RestackVisible(); }
 bool DockWindow::LayersVisible() const {
-    // Hidden under a maximized window still counts: it returns by itself.
     return impl_->visible && impl_->icons && impl_->bar &&
-           (impl_->desktopLayer.Covered() || (IsWindowVisible(impl_->icons) && IsWindowVisible(impl_->bar)));
+           IsWindowVisible(impl_->icons) && IsWindowVisible(impl_->bar);
 }
 RECT DockWindow::ScreenBounds() const {
     RECT r{};
