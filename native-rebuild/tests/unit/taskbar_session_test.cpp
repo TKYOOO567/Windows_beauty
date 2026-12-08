@@ -15,6 +15,12 @@ public:
     void Release() override {}
     Error ReadAutoHide(bool& value) override { value = hide; return Error::None; }
     Error SetAutoHide(bool value) override { hide = value; return Error::None; }
+    Error ReadVisibility(std::vector<Visibility>& windows) override {
+        Visibility window; window.window = 1; window.process = 2; window.processCreated = 3;
+        windows.push_back(window); return Error::None;
+    }
+    Error Hide(const Visibility&) override { return Error::None; }
+    RestoreResult RestoreVisibility(const Visibility&) override { return RestoreResult::Restored; }
     Error ReadClassic(std::vector<Appearance>&) override { return Error::Unsupported; }
     Error MakeTransparent(const Appearance&) override { return Error::Unsupported; }
     RestoreResult RestoreAppearance(const Appearance&) override { return RestoreResult::Failed; }
@@ -49,6 +55,12 @@ int main() {
                 error = failed; ++callbacks;
             }, nullptr, [](const auto&, const auto&) { return std::make_unique<Port>(); });
         Check(session.Restore() && !session.Running(), "session starts disabled");
+        Check(session.SetDockTaskbarHidden(true) && Pump([&] {
+            const auto state = nlohmann::json::parse(session.State());
+            return state.at("fullyHidden").get<bool>() && state.at("hideApplied").get<bool>();
+        }), "Dock owns full hiding even while Taskbar settings are disabled");
+        Check(session.SetDockTaskbarHidden(false) && Pump([&] { return !session.HasWork(); }),
+              "ending Dock demand restores native taskbar and stops its worker");
         auto p = session.Preferences();
         Check(!p.autoHideTaskbar && p.transparentTaskbar, "new session defaults to transparency without auto-hide");
         p.enabled = true; p.autoHideTaskbar = true;

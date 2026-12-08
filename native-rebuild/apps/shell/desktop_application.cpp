@@ -484,9 +484,13 @@ struct DesktopApplication::State {
         radial(instance,[this]{auto value=this->options.radial;value.verification=this->options.verification;return value;}(),
             Notifier(ManagerPage::Radial),
             [this](bool shortcut){radialShortcutSettings=shortcut;Open(ManagerPage::Radial);}),
+        taskbar(instance,TaskbarConfiguration(this->options),
+            Notifier(ManagerPage::Taskbar),
+            nullptr,this->options.verification?this->options.verificationTaskbar:TaskbarRuntime::PortFactory{}),
         dock(instance,[this]{auto value=this->options.dock;value.verification=this->options.verification;
                 value.animationScope=AnimationScope(this->options);
                 value.managerWindow=[this]{return window.Handle();};
+                value.setTaskbarHidden=[this](bool hide){return taskbar.SetDockTaskbarHidden(hide);};
                 if(!value.nowPlaying)value.nowPlaying=[this]{return NowPlayingCover();};return value;}(),
             Notifier(ManagerPage::Dock),
             [this]{Open(ManagerPage::Home);},[this]{Open(ManagerPage::Dock);},[this]{return visible;}),
@@ -496,9 +500,6 @@ struct DesktopApplication::State {
             Notifier(ManagerPage::Icons),
             nullptr,this->options.verification&&this->options.verificationDesktopIcons?
                 this->options.verificationDesktopIcons:FindDesktopIconsTargets),
-        taskbar(instance,TaskbarConfiguration(this->options),
-            Notifier(ManagerPage::Taskbar),
-            nullptr,this->options.verification?this->options.verificationTaskbar:TaskbarRuntime::PortFactory{}),
         minimize(instance,this->options.minimizePreferencesPath,
             Notifier(ManagerPage::MinimizeAnimation),
             nullptr,AnimationScope(this->options)),
@@ -1493,6 +1494,7 @@ struct DesktopApplication::State {
     WidgetInstances<WeatherSession> weather;
     OrganizerSession organizer;
     RadialSession radial;
+    TaskbarSession taskbar;
     DockSession dock;
     platform::windows::SystemMediaSession systemMedia;
     ExternalLyrics externalLyrics;
@@ -1508,7 +1510,6 @@ struct DesktopApplication::State {
     // One protocol for every page that shows the shared to-do board.
     TodoBoard todoBoard{todos.get(),[this](const std::string& id,calendar::Date day){OpenIslandTodoEditor(id,day);}};
     DesktopIconsSession desktopIcons;
-    TaskbarSession taskbar;
     MinimizeAnimationSession minimize;
     ApplicationSettingsSession applicationSettings;
     WallpaperSession wallpaper;

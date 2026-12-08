@@ -216,6 +216,9 @@ TaskbarSession::TaskbarSession(HINSTANCE i, platform::windows::TaskbarPaths p, N
 TaskbarSession::~TaskbarSession() = default;
 bool TaskbarSession::Restore() { return impl_->window && !impl_->stopped && impl_->runtime.Restore(); }
 bool TaskbarSession::Apply(taskbar::Preferences p) { return impl_->Apply(p); }
+bool TaskbarSession::SetDockTaskbarHidden(bool value) {
+    return impl_->window && !impl_->stopped && impl_->runtime.RequireFullHide(value);
+}
 bool TaskbarSession::RevealForTray() { return impl_->window && !impl_->stopped && impl_->runtime.RevealForTray(); }
 taskbar::Preferences TaskbarSession::Preferences() const { return impl_->requested; }
 std::wstring TaskbarSession::State() const { return impl_->State(); }

@@ -31,7 +31,7 @@ public:
     Files* files = nullptr;
     int touches = 0, starts = 0, stops = 0, writes = 0, releases = 0, resetFailures = 0;
     bool autoHide = false, core = false, failRestore = false, failStart = false;
-    bool fullyHidden = false, failHide = false;
+    bool fullyHidden = false, failHide = false, hideWindowsOnAutoHide = false;
     std::vector<Visibility> visibility;
     Mode mode = Mode::Classic;
     Error acquireError = Error::None, transparencyAcquireError = Error::None;
@@ -45,7 +45,9 @@ public:
     Error SetAutoHide(bool v) override {
         Record before; Check(files && Decode(files->data.at("taskbar.json"), before) && before.ownsAutoHide,
                              "durable auto-hide recovery precedes system mutation");
-        ++touches; ++writes; autoHide = v; return Error::None;
+        ++touches; ++writes; autoHide = v;
+        if (v && hideWindowsOnAutoHide) for (auto& window : visibility) window.visible = false;
+        return Error::None;
     }
     Error ReadVisibility(std::vector<Visibility>& out) override {
         out = visibility; return out.empty() ? Error::Discover : Error::None;
@@ -59,8 +61,9 @@ public:
         if (failHide) return Error::ApplyVisibility;
         fullyHidden = true; return Error::None;
     }
-    RestoreResult RestoreVisibility(const Visibility&) override {
+    RestoreResult RestoreVisibility(const Visibility& value) override {
         if (failRestore) return RestoreResult::Failed;
+        for (auto& window : visibility) if (SameTarget(window, value)) window = value;
         fullyHidden = false; return RestoreResult::Restored;
     }
     Error ReadClassic(std::vector<Appearance>& out) override { ++touches; out = windows; return Error::None; }
@@ -97,7 +100,7 @@ public:
 int main() {
     {
         Files hiddenFiles; RecordStore hiddenStore(hiddenFiles);
-        Port hidden; hidden.files = &hiddenFiles; hidden.mode = Mode::Windows11X64;
+        Port hidden; hidden.files = &hiddenFiles; hidden.mode = Mode::Windows11X64; hidden.hideWindowsOnAutoHide = true;
         Visibility first; first.window = 101; first.process = 20; first.processCreated = 30;
         Visibility second = first; second.window = 102;
         hidden.visibility = {first, second};
@@ -106,6 +109,8 @@ int main() {
         p.hideBehavior = HideBehavior::FullyHidden;
         Check(c.Apply(p) && hidden.fullyHidden && hidden.autoHide && c.Journal().hiddenTaskbars.size() == 2,
               "full hiding applies to primary and secondary taskbars without transparency");
+        Check(c.Journal().hiddenTaskbars[0].visible && c.Journal().hiddenTaskbars[1].visible,
+              "taskbar visibility is captured before AppBar changes it");
         c.SetTrayReveal(true);
         Check(c.Tick()&&!hidden.fullyHidden&&!hidden.autoHide&&c.Journal().preferences==p&&
               c.Journal().hiddenTaskbars.empty()&&hidden.starts==0,
@@ -253,6 +258,32 @@ int main() {
         restored.SetAutoHideDemand(true);
         Check(restored.Tick() && restored.Shutdown() && classic.autoHide,
               "shutdown keeps a taskbar the user had already auto-hidden");
+    }
+    {
+        Files dockFiles; RecordStore dockStore(dockFiles);
+        Port win; win.files = &dockFiles; win.autoHide = true;
+        Visibility first; first.window = 301; first.process = 20; first.processCreated = 30;
+        Visibility second = first; second.window = 302;
+        win.visibility = {first, second};
+        Controller c(dockStore, "taskbar.json", win);
+        c.SetHideDemand(HideDemand::FullyHidden);
+        Check(c.Tick() && c.Snapshot().fullyHidden && win.fullyHidden &&
+              c.Journal().hiddenTaskbars.size() == 2 && !c.Snapshot().preferences.enabled && win.starts == 0,
+              "Dock hides both taskbars without enabling Taskbar settings or transparency");
+        win.autoHide = false; win.fullyHidden = false;
+        for (auto& window : win.visibility) ++window.processCreated;
+        Check(c.Tick() && win.autoHide && win.fullyHidden && c.Journal().hiddenTaskbars[0].processCreated == 31,
+              "Dock hides recreated Explorer taskbars after auto-hide is reset");
+        c.SetHideDemand(HideDemand::None);
+        Check(c.Tick() && !win.fullyHidden && win.autoHide && !HasRecovery(c.Journal()),
+              "Closing Dock restores the original native auto-hide state and taskbar visibility");
+        Preferences user; user.enabled = true; user.transparentTaskbar = false; user.autoHideTaskbar = true;
+        c.SetHideDemand(HideDemand::FullyHidden);
+        Check(c.Apply(user) && win.fullyHidden && c.Journal().preferences == user,
+              "Dock bypasses edge reveal without rewriting the saved Taskbar hide behavior");
+        c.SetHideDemand(HideDemand::None);
+        Check(c.Tick() && !win.fullyHidden && win.autoHide && c.Snapshot().preferences == user,
+              "Closing Dock resumes the user's separate edge auto-hide preference");
     }
     {
         // Transparency payload or access errors must not discard hiding edits.

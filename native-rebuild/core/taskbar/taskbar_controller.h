@@ -4,6 +4,7 @@
 
 namespace lume::taskbar {
 enum class RestoreResult { Restored, Gone, Failed };
+enum class HideDemand { None, AutoHide, FullyHidden };
 class ITaskbarPort {
 public:
     virtual ~ITaskbarPort() = default;
@@ -40,8 +41,9 @@ public:
     // Another Lume surface may require the taskbar to stay
     // hidden. The demand is not persisted; the journal still restores the
     // user's original auto-hide state once neither owner needs it.
-    void SetAutoHideDemand(bool value) { autoHideDemand_ = value; }
-    bool AutoHideDemand() const { return autoHideDemand_; }
+    void SetAutoHideDemand(bool value) { SetHideDemand(value ? HideDemand::AutoHide : HideDemand::None); }
+    void SetHideDemand(HideDemand);
+    HideDemand CurrentHideDemand() const { return hideDemand_; }
     void SetTrayReveal(bool value) { trayReveal_ = value; }
     bool Tick();
     // Read back/maintain hiding while a transparency failure is paused. Never
@@ -60,6 +62,7 @@ private:
     bool RestoreOwned();
     bool RestoreHiding();
     bool ApplyHiding(const Preferences&);
+    bool CaptureVisibility();
     bool ApplyVisibility(bool fullyHidden);
     bool Fail(Error);
     Preferences Effective() const;
@@ -75,7 +78,7 @@ private:
     bool initialCoreRecovery_ = false;
     bool hideApplied_ = false;
     bool observingAutoHide_ = false, yieldedAutoHide_ = false;
-    bool autoHideDemand_ = false;
+    HideDemand hideDemand_ = HideDemand::None;
     bool trayReveal_ = false;
     bool orphansRepaired_ = false;
 };

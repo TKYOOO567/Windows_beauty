@@ -152,6 +152,7 @@ struct DockSession::Impl {
     std::string collectionId;
     std::string popupId;
     bool stopped = false, applying = false, ready = false, gameIdle = false;
+    bool taskbarHideRequested = false;
     HWND helper = nullptr;
     HWINEVENTHOOK hook = nullptr, minimizeHook = nullptr;
     HHOOK summonMouseHook = nullptr;
@@ -481,6 +482,11 @@ struct DockSession::Impl {
         value.lumePosition = 0;
     }
     bool Running() const { return ready && ActiveDock().Visible(); }
+    void SyncTaskbarVisibility() {
+        if (applying || !options.setTaskbarHidden) return;
+        const bool hide = prefs.enabled && Running();
+        if (hide != taskbarHideRequested && options.setTaskbarHidden(hide)) taskbarHideRequested = hide;
+    }
     std::wstring State(bool applied = false, bool saved = false) const {
         std::size_t missingIcons=0;
         for(const auto& item:items)
@@ -826,8 +832,9 @@ struct DockSession::Impl {
         }
         if (self && message == WM_TIMER && (w == SettleTimer || w == PollTimer)) {
             if (w == SettleTimer) KillTimer(hwnd, SettleTimer);
-            if (self->gameIdle && !self->summoned) return 0;
             self->Refresh();
+            if (self->gameIdle && !self->summoned) return 0;
+            self->SyncTaskbarVisibility();
             if(self->ready&&!self->icons.RetryMissing())OutputDebugStringW(L"Lume Dock icon recovery rejected\n");
             return 0;
         }
@@ -895,6 +902,7 @@ struct DockSession::Impl {
         applying = false;
         if (!ok) { Runtime({}); error = "runtime"; }
         else { UpdateSummonTriggers(true); error.clear(); }
+        SyncTaskbarVisibility();
         return ok;
     }
     bool Apply(dock::Preferences next) {
@@ -916,6 +924,7 @@ struct DockSession::Impl {
             UpdateSummonTriggers(true);
             error = rollback ? (ok ? "save" : "runtime") : "rollback";
             applying = false;
+            SyncTaskbarVisibility();
             return false;
         }
         const bool summonEdgeChanged = next.summonMode != previous.summonMode || next.edge != previous.edge ||
@@ -925,6 +934,7 @@ struct DockSession::Impl {
         load = "loaded";
         error.clear();
         applying = false;
+        SyncTaskbarVisibility();
         SyncPopup();
         return true;
     }
@@ -1508,6 +1518,7 @@ struct DockSession::Impl {
         collectionPopup.Stop();
         StopDocks();
         DestroyHelper();
+        SyncTaskbarVisibility();
     }
 };
 
@@ -1523,7 +1534,7 @@ std::wstring DockSession::State() const { return impl_->State(); }
 bool DockSession::Running() const { return impl_->Running(); }
 HWND DockSession::Handle() const { return impl_->ActiveDock().Handle(); }
 void DockSession::SetGameIdle(bool idle) { impl_->SetGameIdle(idle); }
-void DockSession::Refresh() { impl_->Refresh(); }
+void DockSession::Refresh() { impl_->Refresh(); impl_->SyncTaskbarVisibility(); }
 bool DockSession::ToggleLaunchpad() { return impl_->ToggleLaunchpad(); }
 const dock::Preferences& DockSession::Snapshot() const { return impl_->prefs; }
 void DockSession::Shutdown() { impl_->Shutdown(); }

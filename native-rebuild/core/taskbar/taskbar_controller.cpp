@@ -11,12 +11,18 @@ Controller::Controller(RecordStore& store, std::string path, ITaskbarPort& port)
 }
 Preferences Controller::Effective() const {
     auto value = record_.preferences;
-    if (autoHideDemand_ || trayReveal_) {
+    if (hideDemand_ != HideDemand::None || trayReveal_) {
         // Temporary visibility never changes preferences or starts transparency.
         if (!value.enabled) { value.enabled = true; value.transparentTaskbar = false; }
         value.autoHideTaskbar = !trayReveal_;
+        if (hideDemand_ == HideDemand::FullyHidden) value.hideBehavior = HideBehavior::FullyHidden;
     }
     return value;
+}
+void Controller::SetHideDemand(HideDemand value) {
+    if (hideDemand_ == value) return;
+    hideDemand_ = value;
+    observingAutoHide_ = yieldedAutoHide_ = false;
 }
 bool Controller::Fail(Error error) {
     error_ = error; running_ = false;
@@ -136,7 +142,8 @@ bool Controller::ApplyHiding(const Preferences& preferences) {
     bool current = false;
     auto error = port_.ReadAutoHide(current);
     if (error != Error::None) return Fail(error);
-    if (!current && observingAutoHide_) {
+    const bool dockOwnsVisibility = hideDemand_ == HideDemand::FullyHidden;
+    if (!current && observingAutoHide_ && !dockOwnsVisibility) {
         // The OS/user changed a previously confirmed state. Do not fight it on every tick.
         if (record_.ownsAutoHide) {
             auto next = record_; next.ownsAutoHide = false;
@@ -146,15 +153,20 @@ bool Controller::ApplyHiding(const Preferences& preferences) {
         yieldedAutoHide_ = true;
         return true;
     }
-    if (!current && !record_.ownsAutoHide) {
+    // A dock can outlive Explorer. Remember even an already-on auto-hide state
+    // before reasserting it if Explorer recreates its taskbars with a new state.
+    if ((!current || dockOwnsVisibility) && !record_.ownsAutoHide) {
         auto next = record_; next.ownsAutoHide = true; next.originalAutoHide = current;
         if (!Save(std::move(next))) return false;
     }
+    const bool fullyHidden = preferences.hideBehavior == HideBehavior::FullyHidden;
+    // AppBar auto-hide can change Explorer's window visibility. Record the
+    // original taskbar windows before changing either part of their state.
+    if (fullyHidden && !CaptureVisibility()) return false;
     if (current != preferences.autoHideTaskbar &&
         (error = port_.SetAutoHide(preferences.autoHideTaskbar)) != Error::None) return Fail(error);
     observingAutoHide_ = true;
-    if (!ApplyVisibility(preferences.autoHideTaskbar && preferences.hideBehavior == HideBehavior::FullyHidden))
-        return false;
+    if (!ApplyVisibility(fullyHidden)) return false;
     hideApplied_ = true;
     return true;
 }
@@ -178,24 +190,9 @@ void Controller::RepairOrphans() {
     if (p.enabled && p.autoHideTaskbar && p.hideBehavior == HideBehavior::FullyHidden) return;
     if (record_.hiddenTaskbars.empty() && !orphansRepaired_) { port_.RepairHidden(); orphansRepaired_ = true; }
 }
-bool Controller::ApplyVisibility(bool fullyHidden) {
-    if (!fullyHidden) {
-        bool ok = true;
-        for (std::size_t i = 0; i < record_.hiddenTaskbars.size();) {
-            if (port_.RestoreVisibility(record_.hiddenTaskbars[i]) == RestoreResult::Failed) {
-                ok = false; ++i; continue;
-            }
-            auto next = record_;
-            next.hiddenTaskbars.erase(next.hiddenTaskbars.begin() + static_cast<std::ptrdiff_t>(i));
-            if (!Save(std::move(next))) return false;
-        }
-        // Repair orphans once whenever full hiding ends (or Lume starts), not on
-        // every maintenance tick, so another tool's own hiding is left alone.
-        if (ok && !orphansRepaired_) { port_.RepairHidden(); orphansRepaired_ = true; }
-        return ok ? true : Fail(Error::Recovery);
-    }
+bool Controller::CaptureVisibility() {
     std::vector<Visibility> windows;
-    auto error = port_.ReadVisibility(windows);
+    const auto error = port_.ReadVisibility(windows);
     if (error != Error::None) return Fail(error);
     auto next = record_;
     for (auto it = next.hiddenTaskbars.begin(); it != next.hiddenTaskbars.end();) {
@@ -209,11 +206,30 @@ bool Controller::ApplyVisibility(bool fullyHidden) {
         for (const auto& original : next.hiddenTaskbars) if (SameTarget(original, window)) { found = true; break; }
         if (!found) { next.hiddenTaskbars.push_back(window); changed = true; }
     }
-    if (changed && !Save(std::move(next))) return false;
-    orphansRepaired_ = false;  // Repair again when full hiding later ends.
-    for (const auto& window : record_.hiddenTaskbars)
-        if ((error = port_.Hide(window)) != Error::None) return Fail(error);
-    return true;
+    return !changed || Save(std::move(next));
+}
+bool Controller::ApplyVisibility(bool fullyHidden) {
+    if (fullyHidden) {
+        orphansRepaired_ = false;
+        for (const auto& window : record_.hiddenTaskbars) {
+            const auto error = port_.Hide(window);
+            if (error != Error::None) return Fail(error);
+        }
+        return true;
+    }
+    bool ok = true;
+    for (std::size_t i = 0; i < record_.hiddenTaskbars.size();) {
+        if (port_.RestoreVisibility(record_.hiddenTaskbars[i]) == RestoreResult::Failed) {
+            ok = false; ++i; continue;
+        }
+        auto next = record_;
+        next.hiddenTaskbars.erase(next.hiddenTaskbars.begin() + static_cast<std::ptrdiff_t>(i));
+        if (!Save(std::move(next))) return false;
+    }
+    // Repair orphans once whenever full hiding ends (or Lume starts), not on
+    // every maintenance tick, so another tool's own hiding is left alone.
+    if (ok && !orphansRepaired_) { port_.RepairHidden(); orphansRepaired_ = true; }
+    return ok ? true : Fail(Error::Recovery);
 }
 bool Controller::Tick() {
     if (loaded_ == LoadState::Failed) return Fail(Error::Load);
@@ -333,7 +349,7 @@ Status Controller::Snapshot() const {
     status.hideApplied = hideApplied_;
     status.effectiveAutoHide = effective.enabled && effective.autoHideTaskbar && !yieldedAutoHide_;
     status.fullyHidden = status.effectiveAutoHide && effective.hideBehavior == HideBehavior::FullyHidden;
-    status.autoHideDemand = autoHideDemand_;
+    status.autoHideDemand = hideDemand_ != HideDemand::None;
     return status;
 }
 }  // namespace lume::taskbar

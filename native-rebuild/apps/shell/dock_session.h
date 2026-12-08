@@ -25,6 +25,7 @@ struct DockSessionOptions {
     std::function<std::vector<platform::windows::DisplayMonitor>()> monitors;
     std::function<HWND()> managerWindow;
     platform::windows::MinimizeAnimationScope animationScope;
+    std::function<bool(bool)> setTaskbarHidden;
 };
 // The Dock bar and its launchpad: pinned and running programs, the Lume
 // manager, and a searchable grid of desktop items plus user-added paths.

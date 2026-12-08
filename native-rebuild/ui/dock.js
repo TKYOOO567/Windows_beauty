@@ -264,6 +264,7 @@ export function dockPage(state,tab='dock') {
     summonModeRows(state.dock,disabled)+summonShortcutRow(state),t('Dock 栏唤出','Summon Dock'))+
     settingsReset('dock-reset',disabled,{currentStyle:true}):
     `<div class="settings-details"><h3>${t('功能说明','About the Dock')}</h3>`+
+    `<p>${t('Dock 启用时会隐藏 Windows 任务栏，关闭 Dock 后恢复原来的显示设置。','The Windows taskbar is hidden while the Dock is enabled. Its previous display settings return when you turn the Dock off.')}</p>`+
     `<p>${t('启动台显示桌面上的图标（桌面本身不变），可以搜索，也可以用“添加”加入文件和文件夹。将运行区图标拖过分隔线，松开即可固定到应用区的对应位置。也可以右键固定或移除图标。','The launchpad shows your desktop icons (the desktop itself is unchanged); search them or use Add for files and folders. Drag a running app across the divider and drop it where you want to pin it. You can also right-click to pin or unpin.')}</p></div>`;
   return settingsFrame({title,description,tab,body,status:dockStatus(state),error:state.dockStatus==='error',
     scope:'dock',backLabel:t('返回桌面美化','Back to desktop styles'),

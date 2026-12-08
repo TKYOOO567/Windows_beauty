@@ -62,7 +62,7 @@ struct TaskbarRuntime::Impl {
         {
             std::lock_guard<std::mutex> lock(mutex);
             auto next = controller->Snapshot(); if (error) next.error = *error;
-            const bool applying = pending.has_value();
+            const bool applying = pending.has_value() || pendingDemand.has_value();
             if (!Equal(status.state, next) || !Equal(status.transparency, transparency) || status.applying != applying || exiting) {
                 status.state = next; status.loaded = controller->Loaded();
                 if (!Equal(status.transparency, transparency)) {
@@ -80,7 +80,7 @@ struct TaskbarRuntime::Impl {
         }
         if (callback) callback();
     }
-    bool Start(std::optional<taskbar::Preferences> next, std::optional<bool> demand = {}, unsigned revealMs = 0) {
+    bool Start(std::optional<taskbar::Preferences> next, std::optional<taskbar::HideDemand> demand = {}, unsigned revealMs = 0) {
         std::lock_guard<std::mutex> operation(operationMutex);
         std::thread finished;
         {
@@ -100,7 +100,8 @@ struct TaskbarRuntime::Impl {
             std::lock_guard<std::mutex> lock(mutex);
             if (next) pending = *next;
             if (demand) demandValue = *demand; // No worker runs, so the mutex owns it.
-            if (!next && !demandValue && !revealUntil && !status.state.preferences.enabled && !status.state.pendingRecovery) return true;
+            if (!next && demandValue == taskbar::HideDemand::None && !revealUntil &&
+                !status.state.preferences.enabled && !status.state.pendingRecovery) return true;
             requestEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             if (!requestEvent) { status.state.error = taskbar::Error::Watch; return false; }
             cancel = false; status.worker = true; status.applying = true;
@@ -126,7 +127,8 @@ struct TaskbarRuntime::Impl {
         bool settle = false;
         for (;;) {
             std::optional<taskbar::Preferences> request;
-            bool stop = false, demand = false, reveal = false;
+            bool stop = false, reveal = false;
+            taskbar::HideDemand demand;
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 stop = stopped; request = pending; pending.reset();
@@ -137,9 +139,13 @@ struct TaskbarRuntime::Impl {
                 }
                 reveal = revealUntil != 0;
                 ResetEvent(requestEvent);
-                if (!stop) cancel = false;
+                // Shutdown cancels work in progress, then allows the owning
+                // worker to finish the bounded Windows restoration calls.
+                cancel = false;
             }
             if (stop) {
+                controller->SetHideDemand(taskbar::HideDemand::None);
+                controller->SetTrayReveal(false);
                 const bool restored = controller->Shutdown(request);
                 watch.Stop(); CloseEvent(); Publish(true);
                 controller.reset(); port.reset();
@@ -147,8 +153,8 @@ struct TaskbarRuntime::Impl {
                 shutdownOk = restored; status.applying = false;
                 return;
             }
-            if (controller->AutoHideDemand() != demand) {
-                controller->SetAutoHideDemand(demand);
+            if (controller->CurrentHideDemand() != demand) {
+                controller->SetHideDemand(demand);
                 failures = 0; settle = false;
             }
             controller->SetTrayReveal(reveal);
@@ -209,8 +215,7 @@ struct TaskbarRuntime::Impl {
                 if (state.running && state.mode == taskbar::Mode::Classic && state.preferences.enabled &&
                     state.preferences.transparentTaskbar)
                     due = GetTickCount64() + ClassicMaintainMs;
-                if (state.running && state.preferences.enabled && state.preferences.autoHideTaskbar &&
-                    state.preferences.hideBehavior == taskbar::HideBehavior::FullyHidden)
+                if (state.running && state.fullyHidden)
                     due = GetTickCount64() + ClassicMaintainMs;
                 // Periodic readback also covers an external change without a
                 // shell event, without retrying terminal transparency failures.
@@ -284,8 +289,8 @@ struct TaskbarRuntime::Impl {
     std::mutex operationMutex;
     std::optional<taskbar::Preferences> pending;
     std::optional<taskbar::Preferences> accepted;
-    std::optional<bool> pendingDemand;
-    bool demandValue = false;
+    std::optional<taskbar::HideDemand> pendingDemand;
+    taskbar::HideDemand demandValue = taskbar::HideDemand::None;
     ULONGLONG revealUntil = 0;
     std::thread worker;
     HANDLE requestEvent = nullptr;
@@ -304,7 +309,12 @@ bool TaskbarRuntime::Restore() {
     }
     return impl_->Start({});
 }
-bool TaskbarRuntime::RequireAutoHide(bool value) { return impl_->Start({}, value); }
+bool TaskbarRuntime::RequireAutoHide(bool value) {
+    return impl_->Start({}, value ? taskbar::HideDemand::AutoHide : taskbar::HideDemand::None);
+}
+bool TaskbarRuntime::RequireFullHide(bool value) {
+    return impl_->Start({}, value ? taskbar::HideDemand::FullyHidden : taskbar::HideDemand::None);
+}
 bool TaskbarRuntime::RevealForTray(unsigned milliseconds) { return milliseconds && impl_->Start({}, {}, milliseconds); }
 bool TaskbarRuntime::Shutdown() { return impl_->Shutdown(); }
 TaskbarRuntimeStatus TaskbarRuntime::Snapshot() const { return impl_->Snapshot(); }
