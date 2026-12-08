@@ -1,0 +1,51 @@
+name: Build Windows x64
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        shell: cmd
+        working-directory: native-rebuild
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
+          chcp 65001 >nul
+          cmake --preset windows-release || exit /b 1
+          cmake --build --preset windows-release --parallel 4 --target LumeShell LumeLauncher LumeMusicHost LumeIconHost
+
+      - name: Package portable build
+        shell: pwsh
+        run: |
+          $build = 'build-artifacts/native-rebuild/release'
+          $stage = 'WindowsBeauty-x64'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          $files = @(
+            'LumeShell.exe', 'LumeLauncher.exe', 'LumeMusicHost.exe', 'LumeIconHost.exe',
+            'LumeGlass.dll', 'LumeGlass.NOTICE', 'WebView2Loader.dll',
+            'WebView2-LICENSE.txt', 'WebView2-NOTICE.txt',
+            'LumeMinimizeHost32.exe', 'LumeMinimizeHost64.exe',
+            'LumeMinimizeHook32.dll', 'LumeMinimizeHook64.dll',
+            'LumeMinimize.NOTICE.md', 'LumeMinimize.SOURCES.md',
+            'ui', 'Assets', 'taskbar-runtime', 'notification-identity'
+          )
+          foreach ($file in $files) {
+            Copy-Item -LiteralPath "$build/$file" -Destination $stage -Recurse
+          }
+          Copy-Item -Path LICENSE, THIRD-PARTY.md, native-rebuild/licenses -Destination $stage -Recurse
+          Compress-Archive -Path "$stage/*" -DestinationPath "$stage.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: WindowsBeauty-x64.zip
+          archive: false
+          if-no-files-found: error
