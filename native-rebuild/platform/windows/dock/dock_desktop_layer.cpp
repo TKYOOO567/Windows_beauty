@@ -122,6 +122,5 @@ bool DockDesktopLayer::Summon(bool allowFullscreen) {
 }
 void DockDesktopLayer::Restore() {
     summoned_ = false;
-    Place();
 }
 }  // namespace lume::platform::windows

@@ -4,6 +4,7 @@
 #include "platform/windows/control_center/control_center_window.h"
 #include "platform/windows/dock/dock_sources.h"
 #include "platform/windows/dock/dock_summon_edge.h"
+#include "platform/windows/widget_ui/desktop_level.h"
 #include "platform/windows/shell_location.h"
 #include "platform/windows/dock/dock_window.h"
 #include "platform/windows/dock/launchpad_window.h"
@@ -40,7 +41,10 @@ using namespace platform::windows;
 namespace {
 constexpr UINT IconsUpdated = WM_APP + 0x7b1, RecycleDropped = WM_APP + 0x7b5, SummonedDockDismissed = WM_APP + 0x7b6;
 constexpr UINT EdgeSummonRequested = WM_APP + 0x7b7;
+constexpr UINT AutoHideChanged = WM_APP + 0x7b8;
 constexpr UINT_PTR SettleTimer = 0x7b2, PollTimer = 0x7b3, PrepareTimer = 0x7b4;
+constexpr UINT_PTR AutoHideTimer = 0x7b8;
+constexpr LONG AutoHideEdgePixels = 8;
 constexpr ULONGLONG PendingLaunchMs = 2000;
 constexpr int SummonHotkeyId = 0x7b6;
 // LumeWidgetMenu command codes for the Dock menus.
@@ -119,6 +123,11 @@ bool CurrentDesktopAcceptsInput() {
     CloseDesktop(input);
     return active;
 }
+bool MouseButtonHeld() {
+    for (const auto button : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2})
+        if (GetAsyncKeyState(button) < 0) return true;
+    return false;
+}
 }  // namespace
 
 struct DockSession::Impl {
@@ -159,6 +168,11 @@ struct DockSession::Impl {
     bool summonCapturing = false, summoned = false, summonHotkeyRegistered = false;
     DockSummonEdge summonEdge;
     std::optional<std::size_t> pendingEdgeSummon;
+    HWINEVENTHOOK foregroundHook = nullptr, foregroundLocationHook = nullptr;
+    HWND observedForeground = nullptr, autoHideApp = nullptr;
+    bool autoHidePending = false, autoHideTimer = false, dockMenuOpen = false;
+    std::optional<std::size_t> pointerEdge;
+    std::vector<ULONGLONG> revealUntil;
     // Cover of the music playing elsewhere, polled at most once a second.
     std::optional<NowPlaying> playing;
     ULONGLONG playingCheckedAt = 0;
@@ -217,7 +231,7 @@ struct DockSession::Impl {
                 ClearActivation();
                 dock_sources::FocusWindow(handle);
             },
-            [this] { return trayStatus; }, slot == 0};
+            [this] { return trayStatus; }, slot == 0 && !options.verification};
     }
     std::vector<DisplayMonitor> ReadScreens() const {
         return options.monitors ? options.monitors() : ConnectedDisplayMonitors();
@@ -243,6 +257,9 @@ struct DockSession::Impl {
         launchRequests.clear();
         for (auto& window : docks) window->Stop();
         projected.clear();
+        revealUntil.clear();
+        observedForeground = autoHideApp = nullptr;
+        pointerEdge.reset();
         activeSlot = 0;
     }
     bool DragHover(POINT point) {
@@ -611,7 +628,8 @@ struct DockSession::Impl {
         // restarting its desktop host. Keep refreshing in that state so the
         // Dock re-shows and restacks instead of waiting for a process restart.
         if (!force && !moved && SameItems(next, items) && std::all_of(docks.begin(), docks.begin() + projected.size(),
-                [](const auto& window) { return window->LayersVisible(); })) {
+                [](const auto& window) { return window->Revealed() ? window->LayersVisible() : window->Visible(); })) {
+            SyncAutoHide();
             if (inventoryChanged && notify) notify(State(), false);
             return true;
         }
@@ -624,7 +642,11 @@ struct DockSession::Impl {
         while (docks.size() < desired.size()) docks.push_back(std::make_unique<DockWindow>(instance, Ports(docks.size())));
         for (std::size_t slot = desired.size(); slot < projected.size(); ++slot) docks[slot]->Stop();
         projected = std::move(desired);
-        if (moved) ResetSummonEdge();
+        if (moved) {
+            revealUntil.assign(projected.size(), 0);
+            ResetSummonEdge();
+        }
+        SyncAutoHide();
         auto look = Look(prefs);
         for (std::size_t slot = 0; slot < projected.size(); ++slot) {
             look.monitor = projected[slot];
@@ -638,7 +660,83 @@ struct DockSession::Impl {
     }
     bool WantsEdgeSummon() const {
         return ready && helper && !stopped && !gameIdle && !summonCapturing && prefs.enabled && prefs.summonEnabled &&
-            prefs.summonMode == dock::SummonMode::Edge;
+            prefs.summonMode == dock::SummonMode::Edge && !autoHideApp;
+    }
+    bool WantsAutoHideMouse() const { return autoHideApp && !options.cursor; }
+    void RequestAutoHide() {
+        if (helper && !autoHidePending) autoHidePending = PostMessageW(helper, AutoHideChanged, 0, 0) != FALSE;
+    }
+    std::optional<POINT> AutoHideCursor() const {
+        if (options.cursor) return options.cursor();
+        POINT point{};
+        return GetCursorPos(&point) ? std::optional<POINT>{point} : std::nullopt;
+    }
+    HWND AutoHideForeground(HWND foreground) const {
+        if (!foreground || !IsWindowVisible(foreground) || IsIconic(foreground)) return nullptr;
+        if (desktop_level::IsDesktopForegroundWindow(foreground, desktop_level::Host())) return nullptr;
+        // Transient shell and Lume popups should not reset an edge reveal or
+        // turn an application workspace into a desktop workspace.
+        if (desktop_level::OwnDesktopInteraction(foreground) || window_layer::ShellSurface(foreground)) return autoHideApp;
+        return foreground;
+    }
+    void SyncAutoHide() {
+        if (!ready || !prefs.enabled || projected.empty()) return;
+        const HWND foreground = options.foreground ? options.foreground() : GetForegroundWindow();
+        bool foregroundChanged = false;
+        if (foreground != observedForeground) {
+            observedForeground = foreground;
+            const HWND app = AutoHideForeground(foreground);
+            foregroundChanged = app != autoHideApp;
+            if (foregroundChanged) {
+                autoHideApp = app;
+                std::fill(revealUntil.begin(), revealUntil.end(), 0);
+                if (foregroundLocationHook) UnhookWinEvent(foregroundLocationHook);
+                foregroundLocationHook = nullptr;
+                DWORD pid = 0;
+                if (app) GetWindowThreadProcessId(app, &pid);
+                if (pid) foregroundLocationHook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE,
+                    nullptr, WindowEvent, pid, 0, WINEVENT_OUTOFCONTEXT);
+                if (WantsAutoHideMouse() || WantsEdgeSummon()) EnsureSummonMouseHook();
+                else if (!summoned) ReleaseSummonMouseHook();
+                ResetSummonEdge();
+            }
+        }
+        RECT application{};
+        const bool onApplication = autoHideApp && IsWindowVisible(autoHideApp) && !IsIconic(autoHideApp) &&
+            GetWindowRect(autoHideApp, &application);
+        const auto point = onApplication ? AutoHideCursor() : std::nullopt;
+        const auto edge = point ? DockSummonEdge::Near(*point, projected, prefs.edge, AutoHideEdgePixels) : std::nullopt;
+        const auto entered = !foregroundChanged && edge != pointerEdge ? edge : std::nullopt;
+        pointerEdge = edge;
+        const auto now = GetTickCount64();
+        bool watchExit = false;
+        for (std::size_t slot = 0; slot < projected.size(); ++slot) {
+            auto& window = *docks[slot];
+            RECT overlap{};
+            if (!onApplication || !IntersectRect(&overlap, &application, &projected[slot].bounds)) {
+                window.SetRevealed(true);
+                revealUntil[slot] = 0;
+                continue;
+            }
+            const bool interacting = window.Interacting() || (activeSlot == slot &&
+                (dockMenuOpen || launchpad.Visible() || collectionPopup.Visible() || IsWindowVisible(controlCenter.Handle())));
+            auto& expiry = revealUntil[slot];
+            const bool explicitlySummoned = summoned && summonedSlot == slot;
+            if (entered == slot && !MouseButtonHeld()) expiry = now + 650;
+            if (expiry && point) {
+                auto area = window.ScreenBounds();
+                InflateRect(&area, 18, 18);
+                if (edge == slot || PtInRect(&area, *point)) expiry = (std::max)(expiry, now + 350);
+            }
+            if (expiry <= now) expiry = 0;
+            const bool show = expiry || interacting || explicitlySummoned;
+            window.SetRevealed(show);
+            watchExit |= show;
+        }
+        const bool poll = options.foreground || options.cursor || !foregroundHook ||
+            (onApplication && (watchExit || !summonMouseHook));
+        if (poll && !autoHideTimer) autoHideTimer = SetTimer(helper, AutoHideTimer, 75, nullptr) != 0;
+        if (!poll && autoHideTimer) { KillTimer(helper, AutoHideTimer); autoHideTimer = false; }
     }
     bool EnsureSummonMouseHook() {
         if (!summonMouseHook)
@@ -665,7 +763,7 @@ struct DockSession::Impl {
             return;
         }
         pendingEdgeSummon.reset();
-        if (!summoned) ReleaseSummonMouseHook();
+        if (!summoned && !WantsAutoHideMouse()) ReleaseSummonMouseHook();
         if (!helper || !ready || !prefs.enabled || !prefs.summonEnabled || !code || summonCapturing ||
             prefs.summonMode != dock::SummonMode::Shortcut) return;
         const unsigned encoded = code / 256;
@@ -679,14 +777,16 @@ struct DockSession::Impl {
     void EndSummon() {
         const bool wasSummoned = summoned;
         summoned = false;
-        if (!WantsEdgeSummon()) ReleaseSummonMouseHook();
+        if (!WantsEdgeSummon() && !WantsAutoHideMouse()) ReleaseSummonMouseHook();
         if (wasSummoned) docks[summonedSlot]->RestoreDesktopLayer();
+        if (wasSummoned) RequestAutoHide();
     }
     void RaiseDock(std::size_t slot, bool allowFullscreen) {
         if (slot >= projected.size() || !docks[slot]->SummonTemporarily(allowFullscreen)) return;
         if (!EnsureSummonMouseHook()) { docks[slot]->RestoreDesktopLayer(); return; }
         activeSlot = summonedSlot = slot;
         summoned = true;
+        RequestAutoHide();
     }
     void BeginShortcutSummon() {
         if (stopped || summonCapturing || !prefs.enabled || !prefs.summonEnabled ||
@@ -703,8 +803,7 @@ struct DockSession::Impl {
     void BeginEdgeSummon() {
         const auto slot = std::exchange(pendingEdgeSummon, std::nullopt);
         if (!slot || !WantsEdgeSummon() || *slot >= projected.size()) return;
-        for (const auto button : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2})
-            if (GetAsyncKeyState(button) < 0) return;
+        if (MouseButtonHeld()) return;
         // A crossing into an adjacent screen can pass its neighbor's last
         // pixel. The cursor must still be on the candidate monitor here.
         POINT cursor{};
@@ -727,6 +826,9 @@ struct DockSession::Impl {
                            message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN;
         if (code == HC_ACTION && self && self->helper) {
             const auto& mouse = *reinterpret_cast<const MSLLHOOKSTRUCT*>(data);
+            if (message == WM_MOUSEMOVE && self->WantsAutoHideMouse() &&
+                DockSummonEdge::Near(mouse.pt, self->projected, self->prefs.edge, AutoHideEdgePixels) != self->pointerEdge)
+                self->RequestAutoHide();
             if (message == WM_MOUSEMOVE && self->WantsEdgeSummon()) {
                 const auto slot = self->summonEdge.Move(mouse.pt, self->projected, self->prefs.edge);
                 if (slot && !self->pendingEdgeSummon &&
@@ -749,6 +851,8 @@ struct DockSession::Impl {
         helper = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, instance, this);
         if (!helper) return false;
         current = this;
+        foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, WindowEvent, 0, 0,
+                                         WINEVENT_OUTOFCONTEXT);
         hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, nullptr, WindowEvent, 0, 0,
                                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         // Minimized windows join and leave the Dock promptly.
@@ -768,6 +872,9 @@ struct DockSession::Impl {
         pendingEdgeSummon.reset();
         if (hook) { UnhookWinEvent(hook); hook = nullptr; }
         if (minimizeHook) { UnhookWinEvent(minimizeHook); minimizeHook = nullptr; }
+        if (foregroundHook) { UnhookWinEvent(foregroundHook); foregroundHook = nullptr; }
+        if (foregroundLocationHook) { UnhookWinEvent(foregroundLocationHook); foregroundLocationHook = nullptr; }
+        autoHidePending = autoHideTimer = false;
         // Turning the Dock off must release workers, hooks and windows, but
         // completed icons remain useful for its next first paint. A full
         // shutdown still clears the cache.
@@ -779,6 +886,11 @@ struct DockSession::Impl {
     }
     static void CALLBACK WindowEvent(HWINEVENTHOOK, DWORD event, HWND window, LONG object, LONG child, DWORD, DWORD) {
         if (!current || !current->helper || object != OBJID_WINDOW || child != CHILDID_SELF || !window) return;
+        if (event == EVENT_SYSTEM_FOREGROUND) { current->RequestAutoHide(); return; }
+        if (event == EVENT_OBJECT_LOCATIONCHANGE) {
+            if (window == current->autoHideApp) current->RequestAutoHide();
+            return;
+        }
         if (GetAncestor(window, GA_PARENT) != GetDesktopWindow()) return;
         const bool minimize = event == EVENT_SYSTEM_MINIMIZESTART || event == EVENT_SYSTEM_MINIMIZEEND;
         SetTimer(current->helper, SettleTimer, minimize ? 40 : 250, nullptr);
@@ -812,6 +924,11 @@ struct DockSession::Impl {
         if (self && message == WM_HOTKEY && w == SummonHotkeyId) { self->BeginShortcutSummon(); return 0; }
         if (self && message == EdgeSummonRequested) { self->BeginEdgeSummon(); return 0; }
         if (self && message == SummonedDockDismissed) { self->EndSummon(); return 0; }
+        if (self && (message == AutoHideChanged || (message == WM_TIMER && w == AutoHideTimer))) {
+            if (message == AutoHideChanged) self->autoHidePending = false;
+            self->SyncAutoHide();
+            return 0;
+        }
         if (self && message == RecycleDropped) {
             auto paths = std::move(self->pendingRecycle);
             self->pendingRecycle.clear();
@@ -1095,6 +1212,11 @@ struct DockSession::Impl {
     }
     void DockMenu(std::size_t index, POINT point) {
         if (stopped || !ready) return;
+        struct MenuInteraction {
+            bool& open;
+            explicit MenuInteraction(bool& value) : open(value) { open = true; }
+            ~MenuInteraction() { open = false; }
+        } interaction(dockMenuOpen);
         // The modal menu pumps timers/settings updates, which may replace items.
         // Keep the clicked item's value alive until its command is handled.
         const auto item = index < items.size() ? std::optional<dock::Item>{items[index]} : std::nullopt;

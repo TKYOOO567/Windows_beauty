@@ -39,6 +39,7 @@ bool PrimaryButtonDown() {
 constexpr UINT FrameMessage = WM_APP + 0x7c1;
 constexpr UINT PaintMessage = WM_APP + 0x7c3;
 constexpr double MinFrameInterval = 1.0 / 90.0;
+constexpr double RevealDuration = .18;
 constexpr float DragThreshold = 5, DragLift = 12, DragScale = 1.12f;
 // A dragged icon this far (DIPs) beyond the glass is removed when released.
 constexpr float RemoveDistance = 36;
@@ -162,7 +163,7 @@ struct DockWindow::Impl {
         table.bar = HandleToLong(bar);
         table.icons = HandleToLong(icons);
         table.edge = static_cast<LONG>(look.edge);
-        if (visible && layoutX.size() == items.size()) {
+        if (visible && revealed && layoutX.size() == items.size()) {
             auto add = [&](LONG kind, ULONGLONG key, RECT r, LONG area = 0) {
                 if (key && table.count < dock_animation::Capacity)
                     table.slots[table.count++] = {kind, area, key, r.left, r.top, r.right, r.bottom};
@@ -201,8 +202,15 @@ struct DockWindow::Impl {
         }
         InterlockedIncrement(&slots->sequence);
         LONG count = 0;
-        const bool shown = visible && layoutX.size() == items.size();
-        for (std::size_t i = 0; shown && i < items.size() && count < dock_slots::Capacity; ++i) {
+        const bool shown = visible && revealed && layoutX.size() == items.size();
+        if (!shown) {
+            lastWindowSlots.clear();
+            recentWindows.clear();
+            slots->count = 0;
+            InterlockedIncrement(&slots->sequence);
+            return;
+        }
+        for (std::size_t i = 0; i < items.size() && count < dock_slots::Capacity; ++i) {
             const auto& item = items[i];
             dock_slots::Slot slot{};
             RECT r{};
@@ -255,6 +263,9 @@ struct DockWindow::Impl {
     float barWidth = 0, overlayWidth = 0, barLeft = 0;
     DockSpring anchor;               // bar left edge (icon-layer DIPs) once the pointer leaves
     POINT overlayOrigin{};
+    POINT revealTravel{};
+    bool revealed = true;
+    double revealProgress = 1., revealFrom = 1., revealStart = 0.;
     double lastFrame = 0;
     float pointerX = -1e9f, pointerY = -1e9f;
     std::size_t hover = None, pressed = None, dragged = None, dropSlot = 0;
@@ -269,7 +280,7 @@ struct DockWindow::Impl {
     bool removing = false, pinningRunning = false;
     // Live DWM thumbnails of minimized windows, drawn on the bar window so the
     // icon layer above can put each program's badge over them.
-    struct Thumbnail { HTHUMBNAIL handle = nullptr; SIZE source{}; RECT shown{}; bool visible = false; };
+    struct Thumbnail { HTHUMBNAIL handle = nullptr; SIZE source{}; RECT shown{}; bool visible = false; BYTE opacity = 255; };
     std::map<std::uint64_t, Thumbnail> thumbnails;
     std::vector<dock::Item> pending;
     bool hasPending = false;
@@ -303,10 +314,21 @@ struct DockWindow::Impl {
         default: return slot;
         }
     }
-    RECT ScreenRect(WidgetRect physical) const {
-        return {overlayOrigin.x + std::lround(Px(physical.x)), overlayOrigin.y + std::lround(Px(physical.y)),
-                overlayOrigin.x + std::lround(Px(physical.x + physical.width)),
-                overlayOrigin.y + std::lround(Px(physical.y + physical.height))};
+    POINT PaintOrigin() const {
+        return {overlayOrigin.x + std::lround(revealTravel.x * (1. - revealProgress)),
+                overlayOrigin.y + std::lround(revealTravel.y * (1. - revealProgress))};
+    }
+    RECT ScreenRect(WidgetRect physical, POINT origin) const {
+        return {origin.x + std::lround(Px(physical.x)), origin.y + std::lround(Px(physical.y)),
+                origin.x + std::lround(Px(physical.x + physical.width)),
+                origin.y + std::lround(Px(physical.y + physical.height))};
+    }
+    RECT ScreenRect(WidgetRect physical) const { return ScreenRect(physical, PaintOrigin()); }
+    RECT RestingBounds() const { return ScreenRect(Physical({barLeft, Headroom, barWidth, BarHeight}), overlayOrigin); }
+    bool Folded() const { return !revealed && revealProgress <= 0.; }
+    bool Interacting() const {
+        return pressed != None || dragged != None || previewPressed || previewIndex != None || gapSlot != None ||
+            !dropCollection.empty();
     }
     WidgetRect IconRect(std::size_t index) {
         const auto& frame = motion[Key(items[index])];
@@ -506,6 +528,28 @@ struct DockWindow::Impl {
         // The bar's content is constant (a near-transparent fill under the glass):
         // render it once at the widest size and show a slice of it each frame.
         const auto shape = Physical({0, Headroom, overlayWidth, BarHeight});
+        // Allow the slide to leave an outside edge, but stop at another monitor.
+        const RECT body = ScreenRect(shape, overlayOrigin);
+        const RECT screen = info.rcMonitor;
+        const LONG travel = std::lround(Px(26));
+        const auto availableTravel = [travel](LONG distance, const RECT& spill) {
+            return distance < travel && MonitorFromRect(&spill, MONITOR_DEFAULTTONULL)
+                ? std::max(0L, distance) : travel;
+        };
+        switch (look.edge) {
+        case dock::Edge::Top:
+            revealTravel = {0, -availableTravel(body.top - screen.top, {body.left, body.top - travel, body.right, screen.top})};
+            break;
+        case dock::Edge::Left:
+            revealTravel = {-availableTravel(body.left - screen.left, {body.left - travel, body.top, screen.left, body.bottom}), 0};
+            break;
+        case dock::Edge::Right:
+            revealTravel = {availableTravel(screen.right - body.right, {screen.right, body.top, body.right + travel, body.bottom}), 0};
+            break;
+        default:
+            revealTravel = {0, availableTravel(screen.bottom - body.bottom, {body.left, screen.bottom, body.right, body.bottom + travel})};
+            break;
+        }
         if (!barCanvas->Begin(shape.width, shape.height, dpi)) return false;
         barCanvas->Rounded({0, 0, shape.width, shape.height}, 0, 0xffffff, 1.f / 255);
         const bool vertical = Vertical();
@@ -516,11 +560,50 @@ struct DockWindow::Impl {
         return barCanvas->Finish(barBitmap) && barSurface.Upload(barBitmap);
     }
     void RestackVisible() {
-        if (!icons || !bar || !visible) return;
+        if (!icons || !bar || !visible || Folded()) return;
         // Explorer can hide either layered window during a desktop-host
         // restart. Reinsert both windows as one pair and explicitly show
         // them so a refresh can recover without restarting Lume.
         desktopLayer.Place();
+    }
+    void HideLayers() {
+        if (!icons || !bar) return;
+        PublishSlots();
+        window_layer::WantHidden(icons);
+        window_layer::WantHidden(bar);
+        ShowWindow(icons, SW_HIDE);
+        ShowWindow(bar, SW_HIDE);
+        window_layer::HideCompanions(bar);
+    }
+    void SetRevealed(bool show) {
+        if (revealed == show) return;
+        revealed = show;
+        if (icons) {
+            const auto style = GetWindowLongPtrW(icons, GWL_EXSTYLE);
+            SetWindowLongPtrW(icons, GWL_EXSTYLE, show ? style & ~WS_EX_TRANSPARENT : style | WS_EX_TRANSPARENT);
+        }
+        if (!show) { hovering = false; hover = None; HidePreview(); }
+        if (!visible || reducedMotion) {
+            revealStart = 0.;
+            revealProgress = show ? 1. : 0.;
+            if (visible && show && Paint()) RestackVisible();
+            if (visible && !show) HideLayers();
+            return;
+        }
+        revealFrom = revealProgress;
+        revealStart = AnimationSeconds();
+        if (show && Paint()) RestackVisible();
+        Animate();
+    }
+    void StepReveal(double now) {
+        if (!revealStart) return;
+        const auto fraction = std::clamp((now - revealStart) / RevealDuration, 0., 1.);
+        const auto remaining = 1. - fraction;
+        const auto eased = 1. - remaining * remaining * remaining;
+        revealProgress = revealFrom + ((revealed ? 1. : 0.) - revealFrom) * eased;
+        if (fraction < 1.) return;
+        revealStart = 0.;
+        if (!revealed) HideLayers();
     }
     bool Show(std::vector<dock::Item> next, const DockAppearance& nextLook) {
         if (!Create()) return false;
@@ -595,6 +678,7 @@ struct DockWindow::Impl {
             if (found != screen.end()) motion[Key(items[i])].offset.value = found->second - (barLeft + newOrigin + layoutX[i]);
         }
         visible = true;
+        if (Folded()) return true;
         // A settings/material refresh can happen while the pointer remains
         // over the Dock. Re-hit-test immediately so the transition never
         // paints one frame with a stale hover target.
@@ -619,6 +703,7 @@ struct DockWindow::Impl {
         const double now = AnimationSeconds();
         const float dt = std::clamp(static_cast<float>(now - lastFrame), .0005f, .05f);
         lastFrame = now;
+        StepReveal(now);
         std::vector<dock::Item> rest;
         for (const auto i : order) rest.push_back(items[i]);
         const float pointerRest = layoutX.size() == items.size() ? RestOf(pointerX - barLeft) : -1e9f;
@@ -647,6 +732,7 @@ struct DockWindow::Impl {
     }
     bool Paint() {
         if (!icons || !visible || !iconCanvas) return false;
+        if (Folded()) return true;
         if (look.reflection) {
             for (auto it = mirrors.begin(); it != mirrors.end();)
                 it = it->second.first.expired() ? mirrors.erase(it) : std::next(it);
@@ -659,10 +745,12 @@ struct DockWindow::Impl {
         const auto body = Physical({barLeft, Headroom, barWidth, BarHeight});
         iconCanvas->Rounded(body, BarCornerRadius(), 0xffffff, 1.f / 255);
         const auto barRect = ScreenRect(body);
+        const auto origin = PaintOrigin();
+        const auto opacity = static_cast<BYTE>(std::lround(255. * revealProgress));
         const POINT barOrigin{barRect.left, barRect.top};
         const SIZE barSize{std::lround(Px(body.width)), std::lround(Px(body.height))};
-        if (!barSurface.Compose(bar, barOrigin, barSize)) { visible = false; return false; }
-        UpdateThumbnails(barOrigin);
+        if (!barSurface.Compose(bar, barOrigin, barSize, {}, opacity)) { visible = false; return false; }
+        UpdateThumbnails(barOrigin, opacity);
         std::size_t labelled = None;
         for (const auto i : order) {
             if (i == dragged) continue;
@@ -671,7 +759,7 @@ struct DockWindow::Impl {
         }
         if (labelled != None && previewIndex == None) DrawLabel(labelled);
         if (dragged != None) PaintGhost();
-        if (!iconCanvas->Finish(iconBitmap) || !iconSurface.Present(icons, iconBitmap, &overlayOrigin)) {
+        if (!iconCanvas->Finish(iconBitmap) || !iconSurface.Present(icons, iconBitmap, &origin, opacity)) {
             visible = false;
             return false;
         }
@@ -690,6 +778,8 @@ struct DockWindow::Impl {
         // The material measures in the monitor's DIPs, not the zoomed ones.
         p.cornerRadius = BarCornerRadius() * look.iconScale / 100.f;
         p.reducedMotion = reducedMotion;
+        p.opacityEnabled = 1;
+        p.opacity = static_cast<float>(revealProgress);
         // While an icon is dragged (a Dock reorder, or a launchpad item
         // hovering for a drop) the pointer sits on the bar, and a moving
         // contact point makes the engine re-render refraction every frame.
@@ -980,7 +1070,7 @@ struct DockWindow::Impl {
         if (item.kind == dock::Kind::Running && !IsIconic(reinterpret_cast<HWND>(item.window))) return nullptr;
         return Snapshot(item.window, item.path);
     }
-    void UpdateThumbnails(POINT barOrigin) {
+    void UpdateThumbnails(POINT barOrigin, BYTE opacity) {
         std::map<std::uint64_t, bool> live;
         for (const auto i : order) {
             const auto& item = items[i];
@@ -997,19 +1087,20 @@ struct DockWindow::Impl {
             // A snapshot from just before minimizing replaces DWM's image (grey for some apps).
             const auto snapshot = BarSnapshot(item);
             const auto box = WindowBox(i, snapshot ? SIZE{static_cast<LONG>(snapshot->width), static_cast<LONG>(snapshot->height)} : t.source);
-            const LONG dx = overlayOrigin.x - barOrigin.x, dy = overlayOrigin.y - barOrigin.y;
+            const auto origin = PaintOrigin();
+            const LONG dx = origin.x - barOrigin.x, dy = origin.y - barOrigin.y;
             const RECT shown{static_cast<LONG>(std::lround(Px(box.x))) + dx, static_cast<LONG>(std::lround(Px(box.y))) + dy,
                              static_cast<LONG>(std::lround(Px(box.x + box.width))) + dx,
                              static_cast<LONG>(std::lround(Px(box.y + box.height))) + dy};
             const bool visibleNow = !cover && !snapshot && shown.right > shown.left + 1 && shown.bottom > shown.top + 1;
-            if (visibleNow == t.visible && EqualRect(&shown, &t.shown)) continue;
+            if (visibleNow == t.visible && opacity == t.opacity && EqualRect(&shown, &t.shown)) continue;
             DWM_THUMBNAIL_PROPERTIES p{};
             p.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
             p.rcDestination = shown;
             p.fVisible = visibleNow;
-            p.opacity = 255;
+            p.opacity = opacity;
             p.fSourceClientAreaOnly = FALSE;
-            if (SUCCEEDED(DwmUpdateThumbnailProperties(t.handle, &p))) { t.shown = shown; t.visible = visibleNow; }
+            if (SUCCEEDED(DwmUpdateThumbnailProperties(t.handle, &p))) { t.shown = shown; t.visible = visibleNow; t.opacity = opacity; }
         }
         for (auto it = thumbnails.begin(); it != thumbnails.end();) {
             if (live.count(it->first)) { ++it; continue; }
@@ -1430,6 +1521,9 @@ struct DockWindow::Impl {
     }
     void Stop() {
         visible = false;
+        revealed = true;
+        revealFrom = revealProgress = 1.;
+        revealStart = 0.;
         paintPending=false;
         StopWatchingRelease();
         hasPending = false;
@@ -1482,6 +1576,7 @@ struct DockWindow::Impl {
             if (hwnd == self->icons) desktop_level::Deselect();
             return MA_NOACTIVATE;
         }
+        if (message == WM_NCHITTEST && hwnd == self->icons && !self->revealed) return HTTRANSPARENT;
         if (message == WM_WINDOWPOSCHANGING && (hwnd == self->icons || hwnd == self->bar))
             desktop_level::Changing(l);
         if (message == WM_ERASEBKGND) return 1;
@@ -1584,7 +1679,8 @@ struct DockWindow::Impl {
             if (GetCapture() == hwnd) ReleaseCapture();
             self->HidePreview();self->HideGhost();self->hovering=false;self->hover=None;
             self->ApplyPending();
-            self->clock.Pause();return 0;
+            if (!self->revealStart) self->clock.Pause();
+            return 0;
         case FrameMessage: {
             self->clock.Consumed();
             if (!self->visible) { self->clock.Pause(); return 0; }
@@ -1600,7 +1696,7 @@ struct DockWindow::Impl {
             // Pointer messages restart the clock when a dragged icon moves.
             // Holding it still needs no software bitmap or vblank polling.
             if (self->previewSlideStart) self->PresentPreviewFrame();
-            if (!moving && !self->previewSlideStart) self->clock.Pause();
+            if (!moving && !self->previewSlideStart && !self->revealStart) self->clock.Pause();
             return 0;
         }
         case PaintMessage:self->paintPending=false;if(self->visible)self->Paint();return 0;
@@ -1711,6 +1807,7 @@ void DockWindow::Stop() { impl_->Stop(); }
 bool DockWindow::Paint() { return impl_->Paint(); }
 bool DockWindow::SummonTemporarily(bool allowFullscreen) {
     if (!impl_->visible || !impl_->icons || !impl_->bar || !impl_->desktopLayer.Summon(allowFullscreen)) return false;
+    impl_->SetRevealed(true);
     if (impl_->Paint()) return true;
     impl_->desktopLayer.Restore();
     return false;
@@ -1723,6 +1820,7 @@ bool DockWindow::ContainsPreviewPoint(POINT screen) const { return impl_->Contai
 void DockWindow::RestoreDesktopLayer() {
     if (impl_->desktopLayer.Summoned() && impl_->preview) impl_->HidePreview();
     impl_->desktopLayer.Restore();
+    impl_->RestackVisible();
 }
 void DockWindow::RequestPaint() {
     if(impl_->icons&&!impl_->paintPending)impl_->paintPending=PostMessageW(impl_->icons,PaintMessage,0,0)!=FALSE;
@@ -1731,14 +1829,15 @@ HWND DockWindow::Handle() const { return impl_->icons; }
 HWND DockWindow::BarHandle() const { return impl_->bar; }
 bool DockWindow::Visible() const { return impl_->visible; }
 void DockWindow::RefreshDesktopLayer() { impl_->RestackVisible(); }
+void DockWindow::SetRevealed(bool revealed) { impl_->SetRevealed(revealed); }
+bool DockWindow::Revealed() const { return impl_->revealed; }
+bool DockWindow::Interacting() const { return impl_->Interacting(); }
 bool DockWindow::LayersVisible() const {
     return impl_->visible && impl_->icons && impl_->bar &&
            IsWindowVisible(impl_->icons) && IsWindowVisible(impl_->bar);
 }
 RECT DockWindow::ScreenBounds() const {
-    RECT r{};
-    if (impl_->bar) GetWindowRect(impl_->bar, &r);
-    return r;
+    return impl_->visible ? impl_->RestingBounds() : RECT{};
 }
 WidgetMaterialState DockWindow::MaterialState() const { return impl_->material.State(); }
 bool DockWindow::Animating() const { return impl_->clock.Running(); }
@@ -1791,7 +1890,10 @@ void DockWindow::RecordAppClick(std::size_t index, const std::string& program) {
 }
 bool DockWindow::DragHover(POINT screen) {
     auto& s = *impl_;
-    if (!s.icons || !s.visible) return false;
+    if (!s.revealed || !LayersVisible()) {
+        DragLeave();
+        return false;
+    }
     RECT bar{};
     GetWindowRect(s.bar, &bar);
     const int margin = static_cast<int>(s.Px(24));
@@ -1810,7 +1912,7 @@ void DockWindow::DragLeave() {
 std::size_t DockWindow::DragSlot() const { return impl_->gapSlot; }
 std::string DockWindow::CollectionTarget() const { return impl_->dropCollection; }
 bool DockWindow::DropPathsAt(const std::vector<std::string>& paths, POINT screen) {
-    if (!impl_->visible || !impl_->icons) return false;
+    if (!impl_->revealed || !LayersVisible()) return false;
     ScreenToClient(impl_->icons, &screen);
     return impl_->DropPaths(paths, screen);
 }

@@ -26,6 +26,8 @@ struct DockSessionOptions {
     std::function<HWND()> managerWindow;
     platform::windows::MinimizeAnimationScope animationScope;
     std::function<bool(bool)> setTaskbarHidden;
+    std::function<HWND()> foreground;
+    std::function<std::optional<POINT>()> cursor;
 };
 // The Dock bar and its launchpad: pinned and running programs, the Lume
 // manager, and a searchable grid of desktop items plus user-added paths.

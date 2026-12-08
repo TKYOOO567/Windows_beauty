@@ -106,6 +106,9 @@ public:
     // Explorer can hide/recreate its desktop band while the Dock is running.
     bool LayersVisible() const;
     void RefreshDesktopLayer();
+    void SetRevealed(bool revealed);
+    bool Revealed() const;
+    bool Interacting() const;
     RECT ScreenBounds() const; // the glass bar
     WidgetMaterialState MaterialState() const;
     // Width of the bar at rest.
