@@ -41,6 +41,7 @@ namespace {
 constexpr UINT IconsUpdated = WM_APP + 0x7b1, RecycleDropped = WM_APP + 0x7b5, SummonedDockDismissed = WM_APP + 0x7b6;
 constexpr UINT EdgeSummonRequested = WM_APP + 0x7b7;
 constexpr UINT_PTR SettleTimer = 0x7b2, PollTimer = 0x7b3, PrepareTimer = 0x7b4;
+constexpr ULONGLONG PendingLaunchMs = 2000;
 constexpr int SummonHotkeyId = 0x7b6;
 // LumeWidgetMenu command codes for the Dock menus.
 enum Command : UINT {
@@ -145,6 +146,9 @@ struct DockSession::Impl {
     std::vector<dock::Item> items;
     std::string load = "fresh", error;
     std::string lumePath;
+    std::string activationItem;
+    dock_sources::ActivationWindow activationWindow;
+    std::map<std::string, ULONGLONG> launchRequests;
     std::string collectionId;
     std::string popupId;
     bool stopped = false, applying = false, ready = false, gameIdle = false;
@@ -173,7 +177,7 @@ struct DockSession::Impl {
     DockWindow& ActiveDock() const { return *docks[activeSlot]; }
     DockWindowPorts Ports(std::size_t slot) {
         return DockWindowPorts{[this](const dock::Item& item) { return Icon(item); },
-            [this,slot](std::size_t index) { activeSlot=slot; Activate(ResolveDockItem(index)); },
+            [this,slot](std::size_t index) { activeSlot=slot; Activate(ResolveDockItem(index), index); },
             [this,slot](std::size_t index, POINT point) { activeSlot=slot; DockMenu(ResolveDockItem(index), point); },
             [this,slot](std::size_t index, std::size_t pinnedSlot, std::size_t lumePosition) {
                 activeSlot=slot; Place(ResolveDockItem(index), pinnedSlot, lumePosition);
@@ -209,6 +213,7 @@ struct DockSession::Impl {
             },
             [this](std::uint64_t handle) {
                 EndSummon();
+                ClearActivation();
                 dock_sources::FocusWindow(handle);
             },
             [this] { return trayStatus; }, slot == 0};
@@ -233,6 +238,8 @@ struct DockSession::Impl {
     }
     void StopDocks() {
         EndSummon();
+        ClearActivation();
+        launchRequests.clear();
         for (auto& window : docks) window->Stop();
         projected.clear();
         activeSlot = 0;
@@ -931,15 +938,42 @@ struct DockSession::Impl {
         error = "launchpad"; Changed(false);
         return false;
     }
-    void Activate(std::size_t index) {
+    void ClearActivation() {
+        activationItem.clear();
+        activationWindow = {};
+    }
+    void LaunchPin(const dock::Item& item, const std::string& target) {
+        const auto now = GetTickCount64();
+        for (auto request = launchRequests.begin(); request != launchRequests.end();) {
+            if (now - request->second >= PendingLaunchMs) request = launchRequests.erase(request);
+            else ++request;
+        }
+        const auto key = pathKey(target);
+        if (launchRequests.count(key)) return;
+        const auto path = dock_sources::IsWindowsSettings(target) ? L"ms-settings:" : OrganizerWide(item.path);
+        if (OpenOrganizerTarget(path)) launchRequests.emplace(key, now);
+    }
+    void ToggleManager(std::size_t displayedIndex) {
+        launchpad.Hide();
+        ActiveDock().RecordAppClick(displayedIndex, lumePath);
+        const HWND manager = options.managerWindow ? options.managerWindow() : nullptr;
+        if (IsWindowVisible(manager)) dock_sources::ActivateWindow(reinterpret_cast<std::uint64_t>(manager), prefs.animation);
+        else if (openManager) openManager();
+    }
+    void Activate(std::size_t index, std::size_t displayedIndex) {
         if (index >= items.size()) return;
         const auto item = items[index];
+        auto key = dock::MotionKey(item);
+        if (key != activationItem) {
+            ClearActivation();
+            activationItem = std::move(key);
+        }
         if (item.kind != dock::Kind::Collection) collectionPopup.Hide();
         switch (item.kind) {
         case dock::Kind::Collection: ShowCollection(item.path.substr(11)); return;
         case dock::Kind::SystemTray: {
             launchpad.Hide();
-            auto anchor = ActiveDock().IconBounds(index);
+            auto anchor = ActiveDock().IconBounds(displayedIndex);
             const auto bounds = ActiveDock().ScreenBounds();
             if (dock::Vertical(prefs.edge)) { anchor.left = bounds.left; anchor.right = bounds.right; }
             else { anchor.top = bounds.top; anchor.bottom = bounds.bottom; }
@@ -963,36 +997,35 @@ struct DockSession::Impl {
             if (SendInput(2, input, sizeof(INPUT)) == 1) SendInput(1, input + 1, sizeof(INPUT));
             return;
         }
-        case dock::Kind::Lume:
-            launchpad.Hide();
-            ActiveDock().RecordAppClick(index, lumePath);
-            if (openManager) openManager();
-            return;
+        case dock::Kind::Lume: ToggleManager(displayedIndex); return;
         case dock::Kind::Pinned: {
+            const auto& original = !item.target.empty() ? item.target : item.path;
+            const auto& target = !item.runningProgram.empty() ? item.runningProgram : original;
+            if (IsLumePath(original) || IsLumePath(target)) { ToggleManager(displayedIndex); return; }
             launchpad.Hide();
-            const auto target = !item.runningProgram.empty() ? item.runningProgram :
-                item.orderIndex < targets.size() ? targets[item.orderIndex] : item.path;
-            ActiveDock().RecordAppClick(index, target);
-            if (!dock_sources::ActivateProgram(target,prefs.animation)) {
-                if (dock_sources::IsWindowsSettings(target)) OpenOrganizerTarget(L"ms-settings:");
-                else OpenOrganizerTarget(OrganizerWide(item.path));
-            }
+            ActiveDock().RecordAppClick(displayedIndex, target);
+            auto activation = dock_sources::ActivateExistingProgram(target, prefs.animation, &activationWindow);
+            if (activation == dock_sources::ProgramActivation::NoWindow && target != original)
+                activation = dock_sources::ActivateExistingProgram(original, prefs.animation, &activationWindow);
+            if (activation == dock_sources::ProgramActivation::NoWindow) LaunchPin(item, original);
+            else launchRequests.erase(pathKey(original));
             SetTimer(helper, SettleTimer, 600, nullptr);
             return;
         }
         case dock::Kind::Running:
+            if (IsLumePath(item.path)) { ToggleManager(displayedIndex); return; }
             launchpad.Hide();
-            ActiveDock().RecordAppClick(index, item.path);
+            ActiveDock().RecordAppClick(displayedIndex, item.path);
             // A running entry only switches windows. A stale entry or a focus
             // refusal must never start another instance.
-            if (IsLumePath(item.path)) { if (openManager) openManager(); }
-            else dock_sources::ActivateProgram(item.path,prefs.animation);
+            dock_sources::ActivateExistingProgram(item.path, prefs.animation, &activationWindow);
             SetTimer(helper, SettleTimer, 600, nullptr);
             return;
         case dock::Kind::Window:
             launchpad.Hide();
-            ActiveDock().RecordAppClick(index, item.path);
-            dock_sources::ActivateWindow(item.window,prefs.animation);
+            ActiveDock().RecordAppClick(displayedIndex, item.path);
+            if (IsWindow(reinterpret_cast<HWND>(item.window))) dock_sources::ActivateWindow(item.window,prefs.animation);
+            else dock_sources::ActivateExistingProgram(item.path, prefs.animation, &activationWindow);
             SetTimer(helper, SettleTimer, 40, nullptr);
             return;
         case dock::Kind::Separator: return;

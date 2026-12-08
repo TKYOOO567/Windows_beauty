@@ -171,9 +171,15 @@ void Scenario(bool visual) {
           dock.ContainsPreviewPoint(middle), "summoned preview follows the Dock and receives clicks outside the bar");
     const int unit = static_cast<int>(GetDpiForWindow(popup));
     const auto card = [&](int column) { return MAKELPARAM(MulDiv(110 + column * 224, unit, 96), MulDiv(105, unit, 96)); };
+    const HWND beforePress = GetForegroundWindow();
     SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, card(0));
+    auto duringPreview = items;
+    duringPreview[6].name = "Refreshed while selecting a preview";
+    Check(dock.Show(duringPreview, false) && IsWindowVisible(popup), "refresh waits while a preview is pressed");
+    Check(GetForegroundWindow() == beforePress, "holding a preview card does not change foreground");
     SendMessageW(popup, WM_LBUTTONUP, 0, card(0));
-    Check(selected == h1 && !IsWindowVisible(popup), "single preview selects its HWND and dismisses");
+    Check(selected == h1 && !IsWindowVisible(popup) && dock.ItemAt(6)->name == duringPreview[6].name,
+          "single preview selects its HWND and applies the deferred refresh after release");
     dock.RestoreDesktopLayer();
     Check(!dock.ContainsPreviewPoint(middle), "closing a summoned preview releases its click area");
     windows.push_back({"C:/A.exe", "文档二", h2, false});
@@ -184,6 +190,12 @@ void Scenario(bool visual) {
     SendMessageW(popup, WM_MOUSEMOVE, 0, card(1)); Pump(400);
     Check(IsWindowVisible(popup), "entering the preview cancels its dismissal");
     if (visual) { Pump(45000); }  // Allow a screenshot without racing the gallery timeout.
+    SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, card(1));
+    SendMessageW(popup, WM_MOUSELEAVE, 0, 0);
+    Check(dock.Show(items, false), "gallery defers a refresh before an outside release");
+    Pump(260);
+    Check(selected == h1 && !IsWindowVisible(popup), "a missed outside release cancels the pressed gallery card");
+    Hover(dock, 5);
     SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, card(1));
     SendMessageW(popup, WM_LBUTTONUP, 0, card(1));
     Check(selected == h2, "second card selects the second HWND");
@@ -202,6 +214,22 @@ void Scenario(bool visual) {
     Check(places == 0 && collections == 0, "right reorder never writes pinned order");
     dock.Show(items, false); Pump(650);
     Check(dock.IconBounds(7).left < dock.IconBounds(5).left, "refresh retains running order");
+    const auto pressed = At(dock, 5);
+    SendMessageW(dock.Handle(), WM_LBUTTONDOWN, MK_LBUTTON, pressed);
+    auto duringClick = items;
+    duringClick.erase(duringClick.begin() + 3);
+    Check(dock.Show(duringClick, false) && dock.ItemAt(5)->path == "C:/A.exe" && dock.ItemAt(3)->path == items[3].path,
+          "app list refresh keeps the pressed icon under the pointer");
+    SendMessageW(dock.Handle(), WM_LBUTTONUP, 0, pressed);
+    Check(activated == "C:/A.exe" && dock.ItemAt(4)->path == "C:/A.exe",
+          "Dock selects the held icon before applying the new layout on release");
+    Pump(650);  // Let the new visible layout settle before starting another gesture.
+    activated.clear();
+    SendMessageW(dock.Handle(), WM_LBUTTONDOWN, MK_LBUTTON, At(dock, 4));
+    SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0);
+    Check(dock.Show(items, false) && dock.ItemAt(4)->path == "C:/A.exe", "refresh waits for the held Dock button");
+    Pump(650);
+    Check(activated.empty() && dock.ItemAt(5)->path == "C:/A.exe", "missed outside release cancels click and unblocks refresh");
     SendMessageW(dock.Handle(), WM_LBUTTONDOWN, MK_LBUTTON, At(dock, 5));
     SendMessageW(dock.Handle(), WM_LBUTTONUP, 0, At(dock, 5));
     SendMessageW(dock.Handle(), WM_RBUTTONUP, 0, At(dock, 5));

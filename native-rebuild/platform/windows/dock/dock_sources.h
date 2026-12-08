@@ -17,9 +17,16 @@ std::string ShortcutTarget(const std::string& path);
 // Programs with a taskbar-style window (visible, unowned, not a tool window,
 // not cloaked), excluding this process and Explorer's shell windows.
 std::vector<dock::RunningApp> RunningApps();
-// Restores and focuses the program's windows; a program already in front is
-// minimized, and one with several windows cycles to the next. Returns false
-// when the program has no window (the caller starts it instead).
+enum class ProgramActivation { NoWindow, Requested, Denied };
+struct ActivationWindow {
+    HWND handle = nullptr;
+    DWORD process = 0;
+    DWORD thread = 0;
+};
+// Toggle the selected window. Repeated clicks can pass the same selection to
+// restore that window even if another window from its program came forward.
+ProgramActivation ActivateExistingProgram(const std::string& executable, bool animateActivation,
+                                           ActivationWindow* selection = nullptr);
 bool ActivateProgram(const std::string& executable, bool animateActivation = false);
 bool CloseProgram(const std::string& executable);
 // Taskbar-style windows in first-seen order, each marked minimized or not.
@@ -27,6 +34,9 @@ std::vector<dock::ProgramWindow> ProgramWindows();
 std::vector<dock::ProgramWindow> ProgramWindowsFor(const std::string& executable);
 // Restores and focuses a window; a window already in front is minimized.
 bool ActivateWindow(std::uint64_t handle, bool animateActivation = false);
+namespace detail {
+bool ActivateWindowForForeground(HWND window, HWND foreground, bool animateActivation);
+}
 // Selecting a preview always restores/focuses; it never toggles minimization.
 bool FocusWindow(std::uint64_t handle);
 // True when `path` is the Recycle Bin, or a shortcut to it.

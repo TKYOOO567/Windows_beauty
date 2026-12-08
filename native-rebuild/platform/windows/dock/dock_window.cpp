@@ -32,6 +32,10 @@ constexpr wchar_t GhostClass[] = L"LumeNativeDockDragIcon", PreviewClass[] = L"L
 constexpr UINT_PTR PreviewTimer = 0x7c3;
 constexpr UINT PreviewHoverDelayMs = 500;
 constexpr UINT_PTR PreviewLeaveTimer = 0x7c4;
+constexpr UINT_PTR PressReleaseTimer = 0x7c5;
+bool PrimaryButtonDown() {
+    return GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) < 0;
+}
 constexpr UINT FrameMessage = WM_APP + 0x7c1;
 constexpr UINT PaintMessage = WM_APP + 0x7c3;
 constexpr double MinFrameInterval = 1.0 / 90.0;
@@ -255,6 +259,7 @@ struct DockWindow::Impl {
     float pointerX = -1e9f, pointerY = -1e9f;
     std::size_t hover = None, pressed = None, dragged = None, dropSlot = 0;
     POINT pressPoint{};
+    bool watchingRelease = false;
     float dragX = 0, dragY = 0, grabOffset = 0, grabOffsetY = 0;
     // The dragged icon follows the pointer anywhere on screen in its own window.
     HWND ghost = nullptr;
@@ -528,8 +533,11 @@ struct DockWindow::Impl {
     }
     bool Show(std::vector<dock::Item> next, const DockAppearance& nextLook) {
         if (!Create()) return false;
-        // A periodic refresh must not cancel a drag; apply it when the drag ends.
-        if (dragged != None) { pending = std::move(next); pendingLook = nextLook; hasPending = true; return true; }
+        // Keep a stable item and layout from mouse down through click/drag release.
+        if (pressed != None || dragged != None || previewPressed) {
+            pending = std::move(next); pendingLook = nextLook; hasPending = true;
+            return true;
+        }
         hasPending = false;
         BOOL animate = TRUE;
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
@@ -810,7 +818,10 @@ struct DockWindow::Impl {
         }
         pendingPreview = previewIndex = None;
         previewSlideStart = 0;
-        previewPressed = 0;
+        if (std::exchange(previewPressed, 0)) {
+            StopWatchingRelease();
+            if (GetCapture() == preview) ReleaseCapture();
+        }
         previewLeaving = false;
         ReleasePreviewCards();
         previewWindows.clear();
@@ -1342,16 +1353,42 @@ struct DockWindow::Impl {
         pinningRunning = false;
         Animate();
         if (commit && discard && ports.discard) {
-            if (hasPending) Show(std::move(pending), pendingLook);
+            ApplyPending();
             ports.discard(discarded);
             return;
         }
         if (commit && !group.empty() && ports.collect) {
-            if (!ports.collect(sourcePath, group) && hasPending) Show(std::move(pending), pendingLook);
+            if (!ports.collect(sourcePath, group)) ApplyPending();
         }
         else if (commit && changed && ports.place)
             ports.place(from, target.pinnedSlot, target.lumePosition);
-        if (hasPending) Show(std::move(pending), pendingLook);
+        ApplyPending();
+    }
+    void ApplyPending() {
+        if (hasPending && pressed == None && dragged == None && !previewPressed)
+            Show(std::move(pending), pendingLook);
+    }
+    bool PastPressThreshold(LPARAM point) const {
+        return std::abs(GET_X_LPARAM(point) - pressPoint.x) > Px(DragThreshold) ||
+               std::abs(GET_Y_LPARAM(point) - pressPoint.y) > Px(DragThreshold);
+    }
+    void WatchRelease() {
+        if (!watchingRelease && icons) watchingRelease = SetTimer(icons, PressReleaseTimer, 120, nullptr) != 0;
+    }
+    void StopWatchingRelease() {
+        if (watchingRelease && icons) KillTimer(icons, PressReleaseTimer);
+        watchingRelease = false;
+    }
+    void RecoverLostRelease() {
+        if (PrimaryButtonDown()) return;
+        StopWatchingRelease();
+        // A background Dock can miss the up message outside its layered area.
+        // Cancel the gesture and deliver any app inventory held during it.
+        pressed = None;
+        if (dragged != None) EndDrag(false);
+        if (previewPressed) HidePreview();
+        if (GetCapture() == icons) ReleaseCapture();
+        ApplyPending();
     }
     void DragOver(const OrganizerDropFeedback& feedback) {
         if (!visible) return;
@@ -1408,6 +1445,9 @@ struct DockWindow::Impl {
     void Stop() {
         visible = false;
         paintPending=false;
+        StopWatchingRelease();
+        hasPending = false;
+        pending.clear();
         desktopLayer.Stop();
         dragged = pressed = hover = gapSlot = None;
         collectTarget = discardTarget = None; dropCollection.clear();
@@ -1466,6 +1506,7 @@ struct DockWindow::Impl {
         }
         if (message == desktop_level::Message()) {
             if (self->visible) self->RestackVisible();
+            self->ApplyPending();
             return 0;
         }
         if (hwnd == self->preview) {
@@ -1480,19 +1521,38 @@ struct DockWindow::Impl {
             case WM_MOUSELEAVE:
                 self->previewLeaving = true;
                 SetTimer(self->icons, PreviewLeaveTimer, 350, nullptr);
+                if (self->previewPressed) self->WatchRelease();
                 return 0;
             case WM_LBUTTONDOWN:
                 self->previewPressed = self->PreviewHit({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+                if (self->previewPressed) {
+                    SetCapture(hwnd);
+                    if (PrimaryButtonDown()) self->WatchRelease();
+                }
                 return 0;
             case WM_LBUTTONUP: {
                 const auto handle = self->PreviewHit({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
-                if (handle && handle == self->previewPressed) {
+                const auto pressed = std::exchange(self->previewPressed, 0);
+                self->StopWatchingRelease();
+                if (GetCapture() == hwnd) ReleaseCapture();
+                if (handle && handle == pressed) {
                     self->HidePreview();
                     if (self->ports.focusWindow) self->ports.focusWindow(handle);
                     else dock_sources::FocusWindow(handle);
-                }
+                } else if (pressed) self->HidePreview();
+                self->ApplyPending();
                 return 0;
             }
+            case WM_CANCELMODE:
+                if (GetCapture() == hwnd) ReleaseCapture();
+                [[fallthrough]];
+            case WM_CAPTURECHANGED:
+                if (reinterpret_cast<HWND>(l) == hwnd) return 0;
+                if (std::exchange(self->previewPressed, 0)) {
+                    self->StopWatchingRelease();
+                    self->ApplyPending();
+                }
+                return 0;
             case WM_MOUSEWHEEL: {
                 if (GET_WHEEL_DELTA_WPARAM(w) < 0) ++self->previewPage;
                 else if (self->previewPage) --self->previewPage;
@@ -1506,28 +1566,38 @@ struct DockWindow::Impl {
         if (message == DockDesktopLayer::Message || (message == WM_TIMER && w == DockDesktopLayer::FallbackTimer)) {
             self->desktopLayer.Consumed();
             if (self->visible) self->RestackVisible();
+            self->ApplyPending();
             return 0;
         }
         switch (message) {
         case WM_TIMER:
+            if (w == PressReleaseTimer) {
+                if (self->watchingRelease) self->RecoverLostRelease();
+                return 0;
+            }
             if (w == PreviewTimer) {
                 KillTimer(hwnd, PreviewTimer);
                 const auto index = std::exchange(self->pendingPreview, None);
                 if (index < self->items.size() && self->hover == index && self->hovering &&
-                    self->dragged == None && self->visible) self->ShowPreview(index);
+                    self->pressed == None && self->dragged == None && self->visible) self->ShowPreview(index);
                 return 0;
             }
             if (w == PreviewLeaveTimer) {
                 KillTimer(hwnd, PreviewLeaveTimer);
                 self->previewLeaving = false;
                 POINT cursor{};
-                if (!GetCursorPos(&cursor) || !self->ContainsPreviewPoint(cursor)) self->HidePreview();
+                if (!self->previewPressed && (!GetCursorPos(&cursor) || !self->ContainsPreviewPoint(cursor)))
+                    self->HidePreview();
                 return 0;
             }
             break;
         case WM_CANCELMODE:
+            self->StopWatchingRelease();
+            self->pressed = None;
             if(self->dragged!=None)self->EndDrag(false);
+            if (GetCapture() == hwnd) ReleaseCapture();
             self->HidePreview();self->HideGhost();self->hovering=false;self->hover=None;
+            self->ApplyPending();
             self->clock.Pause();return 0;
         case FrameMessage: {
             self->clock.Consumed();
@@ -1551,9 +1621,7 @@ struct DockWindow::Impl {
         case WM_MOUSEMOVE: {
             const float x = self->Dip(l, false), y = self->Dip(l, true);
             if (self->pressed != None && Movable(self->items[self->pressed]) && (w & MK_LBUTTON)) {
-                const POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-                if (self->dragged == None && (std::abs(point.x - self->pressPoint.x) > self->Px(DragThreshold) ||
-                                              std::abs(point.y - self->pressPoint.y) > self->Px(DragThreshold))) {
+                if (self->dragged == None && self->PastPressThreshold(l)) {
                     self->dragX = x;
                     self->dragY = y;
                     self->BeginDrag();
@@ -1570,19 +1638,24 @@ struct DockWindow::Impl {
         }
         case WM_MOUSELEAVE:
             if (self->dragged == None) self->Leave();
+            if (self->pressed != None || self->dragged != None) self->WatchRelease();
             return 0;
         case WM_LBUTTONDOWN: {
             const auto hit = self->HitAt(self->Dip(l, false), self->Dip(l, true));
             self->pressed = hit;
             self->HidePreview();
             self->pressPoint = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-            if (hit != None && Movable(self->items[hit])) SetCapture(hwnd);
+            if (hit != None) {
+                SetCapture(hwnd);
+                if (PrimaryButtonDown()) self->WatchRelease();
+            }
             return 0;
         }
         case WM_LBUTTONUP: {
             const bool wasDragging = self->dragged != None;
             const auto pressed = self->pressed;
             self->pressed = None;
+            self->StopWatchingRelease();
             // End the drag before releasing capture, whose notification cancels drags.
             if (wasDragging) {
                 const float x = self->Dip(l, false), y = self->Dip(l, true);
@@ -1591,15 +1664,22 @@ struct DockWindow::Impl {
                 if (GetCapture() == hwnd) ReleaseCapture();
                 return 0;
             }
-            if (GetCapture() == hwnd) ReleaseCapture();
             const auto hit = self->HitAt(self->Dip(l, false), self->Dip(l, true));
-            if (hit != None && hit == pressed && self->ports.activate) self->ports.activate(hit);
+            if (GetCapture() == hwnd) ReleaseCapture();
+            // Magnification may move the icon a few pixels under a stationary pointer.
+            if (pressed != None && (hit == pressed || !self->PastPressThreshold(l)) && self->ports.activate)
+                self->ports.activate(pressed);
+            self->ApplyPending();
             return 0;
         }
-        case WM_CAPTURECHANGED:
-            if (self->dragged != None && reinterpret_cast<HWND>(l) != hwnd) self->EndDrag(false);
-            self->pressed = None;
+        case WM_CAPTURECHANGED: {
+            if (reinterpret_cast<HWND>(l) == hwnd) return 0;
+            const auto pressed = std::exchange(self->pressed, None);
+            if (pressed != None || self->dragged != None) self->StopWatchingRelease();
+            if (self->dragged != None) self->EndDrag(false);
+            if (pressed != None) self->ApplyPending();
             return 0;
+        }
         case WM_KEYDOWN:
             if (w == VK_ESCAPE && self->dragged != None) { ReleaseCapture(); return 0; }
             break;
