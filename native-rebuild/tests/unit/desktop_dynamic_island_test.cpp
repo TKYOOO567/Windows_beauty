@@ -101,7 +101,7 @@ struct Probe {
         if(stage==0&&app->ManagerReady()&&enabled&&locked&&material=="frosted-glass"&&shape=="standard"&&snapshots>snapshotAtOpen&&visibilityConfirmed&&animationConfirmed&&layoutConfirmed&&clockStyleConfirmed&&progressStyleSaved&&digitalStyleSaved&&dateStyleSaved&&flipStyleSaved&&pixelStyleSaved&&legacyLayoutObserved&&clockSaveConfirmed&&performanceSaveConfirmed&&expansionRound>ready&&countdownStyleConfirmed&&violetStyleSaved&&almanacStyleSaved){
             ++ready;
             Check(Island()!=nullptr,"real settings page creates island window");
-            Check((GetWindowLongPtrW(Island(),GWL_EXSTYLE)&WS_EX_TOPMOST)!=0,"real display-layer dropdown applies native overlay state");
+            Check((GetWindowLongPtrW(Island(),GWL_EXSTYLE)&WS_EX_TOPMOST)!=0,"the manager reports the actual pinned island");
             if(ready==1)island=Island();else Check(Island()==island,"reopen retains same native session");
             Check(!app->ClockRunning()&&!app->CalendarRunning(),"island does not enable unrelated components");
             stage=1;app->CloseManager();closed=GetTickCount64();
@@ -254,14 +254,9 @@ int main(){
         if(material&&shape&&picker&&!layer){
           section.querySelector('[data-tab="settings"]').click();return;
         }
-        const displayLayer=section.querySelector('#dynamicIsland-layer');
-        if(displayLayer&&!layer){
-          if(displayLayer.disabled||displayLayer.getAttribute('aria-disabled')==='true')return;
-          if(!displayLayer.textContent.includes('应用上方')){
-            displayLayer.click();section.querySelector('[data-select-owner="dynamicIsland-layer"][data-select-value="above"]').click();return;
-          }
-          layer=true;
-        }
+        const displayLayer=section.querySelector('[data-island-layer]');
+        if(displayLayer&&!layer)
+          layer=displayLayer.textContent.includes('始终置顶')&&!displayLayer.querySelector('button');
         if(layer&&displayLayer)section.querySelector('[data-tab="home"]').click();
       };
       const observer=new MutationObserver(act);observer.observe(document.querySelector('#content'),{subtree:true,attributes:true,childList:true});act();

@@ -34,11 +34,8 @@ test('component selections keep exact command keys and numeric conversions',()=>
     'dock-bottom-offset':'bottomOffset','dock-icon-spacing':'iconSpacing'})) {
     f.controller.select(id,'42');assert.deepEqual(f.commands.at(-1),['dock',key,42]);
   }
-  for(const [value,expected] of [['desktop',false],['above',true]]) {
-    f.controller.select('dynamicIsland-layer',value);assert.deepEqual(f.commands.at(-1),['dynamicIsland','topmost',expected]);
-  }
   const before=f.commands.length;
-  assert.equal(f.controller.select('dynamicIsland-layer','unknown'),true);
+  assert.equal(f.controller.select('dynamicIsland-layer','desktop'),false);
   assert.equal(f.controller.select('wallpaper-kind','image'),false);
   assert.equal(f.controller.select('weather-city','shanghai'),false);
   assert.equal(f.commands.length,before);

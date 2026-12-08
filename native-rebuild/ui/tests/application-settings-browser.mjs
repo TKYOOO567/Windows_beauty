@@ -416,27 +416,26 @@ try {
     assert.deepEqual(await islandPage.evaluate(()=>harness.commands.filter(command=>typeof command==='string'&&command.startsWith('v1|dynamicIsland|preview|'))),[]);
     await islandPage.screenshot({path:path.join(output,`island-styles-${width}.png`)});
     await islandPage.locator('[data-tab="settings"]').click();
-    const layer=islandPage.locator('#dynamicIsland-layer');
-    await layer.click();
-    await islandPage.locator('[data-select-owner="dynamicIsland-layer"][data-select-value="above"]').click();
-    await islandPage.waitForFunction(()=>document.querySelector('#dynamicIsland-layer')?.textContent.includes('应用上方'));
+    const layer=islandPage.locator('[data-island-layer]');
+    assert.match(await layer.textContent(),/始终置顶/);
+    assert.equal(await layer.locator('button').count(),0);
     assert.equal(await islandPage.locator('[data-action="dynamicIsland-hideFullscreen"]').count(),0);
     const idle=islandPage.locator('[data-action="dynamicIsland-autoHide"]');
     assert.equal(await idle.getAttribute('aria-label'),'空闲时隐藏');
     await idle.click();await islandPage.waitForFunction(()=>document.querySelector('[data-action="dynamicIsland-autoHide"]').getAttribute('aria-checked')==='false');
     await idle.click();await islandPage.waitForFunction(()=>document.querySelector('[data-action="dynamicIsland-autoHide"]').getAttribute('aria-checked')==='true');
     await islandPage.evaluate(()=>{harness.rejectIslandSave=true;});
-    await layer.click();await islandPage.locator('[data-select-owner="dynamicIsland-layer"][data-select-value="desktop"]').click();
+    await idle.click();
     await islandPage.waitForFunction(()=>document.querySelector('[data-settings-scope="dynamicIsland"] .status')?.textContent.includes('失败'));
-    assert.match(await layer.textContent(),/应用上方/,'failed save retains the confirmed layer');
+    assert.equal(await idle.getAttribute('aria-checked'),'true','failed save retains the confirmed auto-hide option');
+    assert.match(await layer.textContent(),/始终置顶/);
     const commands=await islandPage.evaluate(()=>harness.commands.filter(c=>typeof c==='string'&&/dynamicIsland\|(topmost|hideFullscreen|autoHide)\|/.test(c)));
-    assert.deepEqual(commands,['v1|dynamicIsland|topmost|true',
-      'v1|dynamicIsland|autoHide|false','v1|dynamicIsland|autoHide|true','v1|dynamicIsland|topmost|false']);
+    assert.deepEqual(commands,['v1|dynamicIsland|autoHide|false','v1|dynamicIsland|autoHide|true','v1|dynamicIsland|autoHide|false']);
     assert.equal(await islandPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    await layer.click();await islandPage.locator('[data-select-owner="dynamicIsland-layer"][data-select-value="above"]').click();
+    await idle.click();
     await islandPage.waitForFunction(()=>document.querySelector('[data-settings-scope="dynamicIsland"] .status')?.hidden===true);
     await islandPage.evaluate(()=>document.activeElement?.blur());
-    await islandPage.screenshot({path:path.join(output,`island-layer-options-${width}.png`)});
+    await islandPage.screenshot({path:path.join(output,`island-settings-${width}.png`)});
     await islandPage.close();
   }
   assert.deepEqual(errors,[]);

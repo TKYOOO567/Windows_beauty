@@ -94,8 +94,6 @@ std::vector<IslandMonitor> ConnectedIslandMonitors();
 // User-facing visibility and layering choices.
 struct IslandDisplay {
     int screen=-1;               // -1 follows the primary display; 0 means all; 1..64 selects a connected screen.
-    bool hideFullscreen = true;  // Step aside for fullscreen apps, games and presentations.
-    bool topmost = false;        // Explicitly chosen overlay above ordinary applications.
     bool hoverExpand = false;    // Expand after resting the pointer on the island.
     unsigned hoverDelayMs = 300; // 100..1000 ms in 50 ms steps.
     IslandAnimationSpeed animationSpeed = IslandAnimationSpeed::Normal;
@@ -123,7 +121,7 @@ struct IslandDisplay {
     unsigned countdownSolidAlpha = 255;
 };
 inline bool operator==(const IslandDisplay& a, const IslandDisplay& b) {
-    return a.expandedWidgets==b.expandedWidgets&&a.screen==b.screen&&a.leftWidget==b.leftWidget&&a.rightWidget==b.rightWidget&&a.hideFullscreen == b.hideFullscreen && a.topmost == b.topmost &&
+    return a.expandedWidgets==b.expandedWidgets&&a.screen==b.screen&&a.leftWidget==b.leftWidget&&a.rightWidget==b.rightWidget&&
            a.hoverExpand == b.hoverExpand && a.hoverDelayMs == b.hoverDelayMs &&
            a.animationSpeed == b.animationSpeed && a.bounce == b.bounce && a.size == b.size && a.material == b.material &&
            a.autoHide == b.autoHide && a.autoPopupEnabled == b.autoPopupEnabled &&
@@ -146,9 +144,8 @@ struct IslandPreviewFrame {
 };
 
 // UI-thread window. Owns only drawing, input and short-lived animation timers.
-// It never activates, hooks the mouse only while expanded (to collapse on an
-// outside click), hides at once when a fullscreen application or game is in
-// front on its monitor, and tucks against the screen top over maximized windows.
+// It stays above applications without activating and hooks the mouse only
+// while expanded (to collapse on an outside click).
 // Square cover from a Media::artwork data URL, as the island draws it.
 std::shared_ptr<const WidgetBitmap> DecodeMediaArtwork(const std::string&);
 class IslandWindow final {
@@ -168,7 +165,7 @@ public:
     // Bind this window to one screen; the session owns the all-screen group.
     void SetMonitor(const IslandMonitor&);
     void Stop();
-    // Applies new display options; recreates the window when layering changes.
+    // Applies new display options to the running window.
     bool SetDisplay(const IslandDisplay&);
     void SetAutoPopupEnabled(bool);
     void Update(IslandPresentation);
@@ -176,12 +173,11 @@ public:
     void SetWeather(dynamic_island::Weather);
     void SetTodoSource(IslandTodoSource);
     // Shows a todo reminder in the island for a few seconds; false when the
-    // island cannot show it now (stopped, stepping aside for a fullscreen app,
-    // or in the desktop layer where windows may cover it).
+    // reminder should instead use the ordinary delivery surface.
     bool ShowNotice(const std::string& taskId, const std::wstring& title, const std::wstring& time,
                     std::function<void()> shown = {});
-    // Briefly appears above ordinary applications, without activation or a
-    // permanent layering change. Returns false while notifications are blocked.
+    // Shows a transient notification without activating the window.
+    // Returns false while notifications are blocked.
     bool ShowNotification(const IslandNotification&);
     // Clears both visible and queued notification content immediately.
     void ClearNotifications();
@@ -191,7 +187,7 @@ public:
     void Expand(bool);
     HWND Handle() const;
     bool Expanded() const;
-    // True while the island is on screen (not hidden for idle or fullscreen).
+    // True while the island is on screen, including its tucked state.
     bool Shown() const;
     // Copy the actual composed foreground for rendering verification.
     WidgetBitmap Frame() const;

@@ -69,7 +69,7 @@ Pixels CompareContent(const WidgetBitmap& actual,const RECT& position,const Widg
 void Scenario(IslandShape shape){
     IslandWindow window(GetModuleHandleW(nullptr),{});
     IslandDisplay display;
-    display.autoHide=false;display.hideFullscreen=false;display.topmost=true;
+    display.autoHide=false;
     display.material=IslandMaterial::None;display.size=IslandSize::Large;display.shape=shape;
     display.animationSpeed=IslandAnimationSpeed::Slow;display.bounce=IslandBounce::Bouncy;
     display.calendarStyle=IslandCalendarStyle::ChineseAlmanac;
@@ -139,7 +139,7 @@ void Scenario(IslandShape shape){
 bool AlmanacOpenScenario(IslandBounce bounce){
     IslandWindow window(GetModuleHandleW(nullptr),{});
     IslandDisplay display;
-    display.autoHide=false;display.hideFullscreen=false;display.topmost=true;
+    display.autoHide=false;
     display.material=IslandMaterial::None;display.size=IslandSize::Standard;display.shape=IslandShape::Capsule;
     display.animationSpeed=IslandAnimationSpeed::Normal;display.bounce=bounce;
     display.calendarStyle=IslandCalendarStyle::ChineseAlmanac;

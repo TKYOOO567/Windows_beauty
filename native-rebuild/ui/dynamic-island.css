@@ -21,22 +21,8 @@
   border-radius: 26px;
   background: #191b20;
 }
-.settings--island .settings-body .island-settings__card > label { color: #f0f1f6; font-size: 17px; font-weight: 600; }
-.island-settings__card--select { min-height: 144px; gap: 18px; }
-.island-settings .setting-select { width: 100%; font-size: 16px; }
-.settings--island .island-settings .setting-select-trigger {
-  height: 46px;
-  padding-inline: 16px;
-  border: 1px solid #ffffff14;
-  border-radius: 14px;
-  background: #24262d;
-}
-.settings--island .island-settings .setting-select-trigger svg { color: #aeb3c1; }
-.settings--island .island-settings .setting-select-trigger:is(:hover,:focus-visible,[aria-expanded="true"]) { border-color: var(--beauty-accent); box-shadow: 0 0 0 2px color-mix(in srgb,var(--beauty-accent) 12%,transparent); }
-.settings--island .island-settings .setting-select-options { padding: 6px; border: 1px solid #ffffff14; border-radius: 16px; background: #24262d; }
-.island-settings .setting-select-options button { min-height: 42px; padding: 8px 12px; border-radius: 10px; }
-.island-settings .setting-select-options button[aria-selected="true"] { background: color-mix(in srgb,var(--beauty-accent) 17%,transparent); }
-.island-settings .setting-select-options button span { color: var(--beauty-accent); }
+.settings--island .settings-body .island-settings__card > :is(label,strong) { color: #f0f1f6; font-size: 17px; font-weight: 600; }
+.settings--island .settings-body .island-settings__card--layer { flex-direction: row; align-items: center; justify-content: space-between; gap: 20px; }
 .settings--island .settings-body .island-settings__card--toggle { min-height: 104px; flex-direction: row; align-items: center; justify-content: space-between; gap: 20px; }
 .settings--island .settings-body .island-settings__card + .island-settings__card { margin-block-start: 12px; }
 @media (max-width: 820px) {

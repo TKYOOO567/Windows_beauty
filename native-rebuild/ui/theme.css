@@ -922,7 +922,7 @@
   color: var(--ui-text);
   box-shadow: none;
 }
-:root[data-ui-theme="light-blue"] .settings--island .island-settings__card > label,
+:root[data-ui-theme="light-blue"] .settings--island .island-settings__card > :is(label,strong),
 :root[data-ui-theme="light-blue"] .settings--island .island-component-workspace.is-expanded {
   color: var(--ui-text);
 }

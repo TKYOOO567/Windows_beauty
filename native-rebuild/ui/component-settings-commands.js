@@ -53,10 +53,6 @@ export function createComponentSettingsCommands({getState,request,send,showNotic
     select(id,value) {
       if(Object.hasOwn(selects,id)){request(...selects[id],value);return true;}
       if(Object.hasOwn(dockRanges,id)){request('dock',dockRanges[id],Number(value));return true;}
-      if(id==='dynamicIsland-layer') {
-        if(['desktop','above'].includes(value))request('dynamicIsland','topmost',value==='above');
-        return true;
-      }
       return false;
     },
     action(action) {

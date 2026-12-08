@@ -206,9 +206,8 @@ export function islandPage(state,tab='settings') {
     `<div class="island-settings" data-island-settings>
       <section class="island-settings__section" aria-labelledby="island-settings-display">
         <h2 id="island-settings-display">${t('显示','Display')}</h2>
-        <div class="setting-row island-option island-settings__card island-settings__card--select">
-          <label for="dynamicIsland-layer">${t('显示层级','Display layer')}</label>${settingsSelect('dynamicIsland-layer',t('显示层级','Display layer'),p.topmost?'above':'desktop',[
-            ['desktop',t('桌面层','Desktop layer')],['above',t('应用上方','Above applications')]],disabled)}
+        <div class="setting-row island-settings__card island-settings__card--layer" data-island-layer>
+          <strong>${t('显示层级','Display layer')}</strong><span>${t('始终置顶','Always on top')}</span>
         </div>
       </section>
       <section class="island-settings__section" aria-labelledby="island-settings-behavior">
@@ -290,21 +289,9 @@ export function syncIslandControls(root,state) {
       syncBusy(button);
     });
   }
-  const layer=root.querySelector('#dynamicIsland-layer');
-  if(layer){
-    syncBusy(layer);
-    const value=p.topmost?'above':'desktop';
-    const options=root.querySelector('#dynamicIsland-layer-options');
-    options?.querySelectorAll('[data-select-value]').forEach(option=>{
-      const selected=option.dataset.selectValue===value;option.setAttribute('aria-selected',String(selected));
-      option.querySelector('span').textContent=selected?'✓':'';
-      if(selected)layer.querySelector('span').textContent=option.childNodes[0].textContent;
-      syncBusy(option);
-    });
-  }
   root.querySelectorAll('[data-action^="dynamicIsland-"]').forEach(button=>{
     const action=button.dataset.action.slice('dynamicIsland-'.length);
-    if(['toggle','lock','hideFullscreen','topmost','hover'].includes(action)||behavior.some(([key])=>key===action))return;
+    if(['toggle','lock','hover'].includes(action)||behavior.some(([key])=>key===action))return;
     syncBusy(button,disabled||(!['reset','resetAppearance'].includes(action)&&!p.enabled));
     if(['expand','collapse'].includes(action)) {
       button.dataset.action=`dynamicIsland-${p.expanded?'collapse':'expand'}`;

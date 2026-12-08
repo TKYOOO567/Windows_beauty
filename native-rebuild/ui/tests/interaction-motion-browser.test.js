@@ -13,7 +13,7 @@ function installHost({language}){
   const settings=()=>({version:1,type:'app-settings-state',revision:revision++,language,balancedMode:true,
     autostart:false,busy:false,error:'',update:{status:'idle',version:'',progress:0}});
   const receive=message=>listeners.forEach(listener=>listener({data:message}));
-  window.motionHost={commands:[],reply(failed=false){
+  window.motionHost={commands:[],navigate:page=>receive({version:1,type:'navigate',page}),reply(failed=false){
     if(!pending)throw new Error('Missing pending command');
     if(!failed){island[pending.key]=pending.value;if(pending.key==='enabled')island.running=pending.value;}
     pending=null;receive({...island,result:'applied',saved:!failed,error:failed?'save':''});
@@ -100,8 +100,16 @@ test('real entry: navigation, confirmed segments and anchored menus',{
         assert.equal(await page.locator('[data-island-preference="material"][data-value="frosted-glass"]').getAttribute('aria-pressed'),'true');
         assert.equal(await page.locator('[data-island-preview-mode]').count(),0);
         await page.locator('[data-tab="settings"]').click();
-        const trigger=page.locator('#dynamicIsland-layer');await trigger.click();
-        const menu=page.locator('#dynamicIsland-layer-options');
+        const bounds=await page.locator('.settings-side-nav__links').evaluate(group=>{
+          const selected=group.querySelector('[aria-selected="true"]'),indicator=group.querySelector('[data-lume-motion-indicator]');
+          indicator.getAnimations().forEach(animation=>animation.finish());
+          const a=selected.getBoundingClientRect(),b=indicator.getBoundingClientRect();return {x:Math.abs(a.x-b.x),y:Math.abs(a.y-b.y),width:Math.abs(a.width-b.width)};
+        });
+        assert.ok(bounds.x<1&&bounds.y<1&&bounds.width<1);
+        await page.screenshot({path:path.join(harness.output,`${width}-${language}-settings.png`)});
+        await page.evaluate(()=>window.motionHost.navigate('clock'));
+        const trigger=page.locator('#clock-style');await trigger.click();
+        const menu=page.locator('#clock-style-options');
         const opening=await menu.evaluate(element=>{
           const animation=element.getAnimations()[0];if(!animation)throw new Error('Menu opened abruptly');
           animation.pause();animation.currentTime=85;const style=getComputedStyle(element);
@@ -117,13 +125,6 @@ test('real entry: navigation, confirmed segments and anchored menus',{
         await trigger.click();await page.keyboard.press('ArrowDown');await page.keyboard.press('Escape');
         await page.waitForTimeout(150);
         assert.equal(await menu.isVisible(),false,'rapid reopen and keyboard close leave no outgoing menu behind');
-        const bounds=await page.locator('.settings-side-nav__links').evaluate(group=>{
-          const selected=group.querySelector('[aria-selected="true"]'),indicator=group.querySelector('[data-lume-motion-indicator]');
-          indicator.getAnimations().forEach(animation=>animation.finish());
-          const a=selected.getBoundingClientRect(),b=indicator.getBoundingClientRect();return {x:Math.abs(a.x-b.x),y:Math.abs(a.y-b.y),width:Math.abs(a.width-b.width)};
-        });
-        assert.ok(bounds.x<1&&bounds.y<1&&bounds.width<1);
-        await page.screenshot({path:path.join(harness.output,`${width}-${language}-settings.png`)});
         report.sidebar=sidebar;report.material=material;report.opening=opening;report.passed=true;
         await page.locator('[data-titlebar-settings]').click();
         await page.locator('.application-settings__nav[data-lume-motion-group]').waitFor();

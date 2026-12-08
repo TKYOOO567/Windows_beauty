@@ -207,8 +207,6 @@ Json Runtime(const std::filesystem::path& root) {
         IslandWindow island(GetModuleHandleW(nullptr), {});
         IslandDisplay display;
         display.autoHide = false;
-        display.topmost = true;
-        display.hideFullscreen = false;
         display.shape = shape;
         display.expandedWidgets = {dynamic_island::ExpandedWidget::Music, dynamic_island::ExpandedWidget::CalendarWeather,
                                    dynamic_island::ExpandedWidget::Todos};
@@ -255,8 +253,6 @@ Json DisplayEvents() {
         IslandWindow island(GetModuleHandleW(nullptr), {});
         IslandDisplay display;
         display.autoHide = false;
-        display.hideFullscreen = false;
-        display.topmost = true;
         display.shape = shape;
         widget::Preferences preferences;
         preferences.enabled = true;

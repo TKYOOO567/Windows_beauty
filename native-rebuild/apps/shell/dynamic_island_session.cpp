@@ -443,8 +443,7 @@ struct DynamicIslandSession::Impl {
         const auto screen=json.find("screen");
         if(screen!=json.end()&&screen->is_number_integer()&&*screen>=-1&&*screen<=64)display.screen=screen->get<int>();
         const auto flag=[&](const char* key,bool& out){const auto it=json.find(key);if(it!=json.end()&&it->is_boolean())out=it->get<bool>();};
-        flag("hideFullscreen",display.hideFullscreen);
-        flag("topmost",display.topmost);flag("hoverExpand",display.hoverExpand);flag("autoHide",display.autoHide);
+        flag("hoverExpand",display.hoverExpand);flag("autoHide",display.autoHide);
         flag("autoPopupEnabled",display.autoPopupEnabled);
         // Legacy chat-message preferences are intentionally no longer consumed.
         const auto layout=json.find("expandedLayout");
@@ -526,8 +525,8 @@ struct DynamicIslandSession::Impl {
     }
     bool SaveDisplay(const IslandDisplay& next) {
         const auto path=DisplayPath();if(path.empty())return true;
-        const auto text=nlohmann::json{{"version",1},{"screen",next.screen},{"hideFullscreen",next.hideFullscreen},
-            {"topmost",next.topmost},{"hoverExpand",next.hoverExpand},{"autoHide",next.autoHide},{"size",SizeName(next.size)},
+        const auto text=nlohmann::json{{"version",1},{"screen",next.screen},{"hideFullscreen",false},
+            {"topmost",true},{"hoverExpand",next.hoverExpand},{"autoHide",next.autoHide},{"size",SizeName(next.size)},
             {"autoPopupEnabled",next.autoPopupEnabled},
             {"expandedLayout",dynamic_island::EncodeExpandedLayout(next.expandedWidgets)},
             {"material",MaterialName(next.material)},{"shape",ShapeName(next.shape)},{"clockStyle",ClockStyleName(next.clockStyle)},
@@ -908,8 +907,8 @@ struct DynamicIslandSession::Impl {
             {"expanded",Expanded()},{"focusing",model.Focusing()},{"finished",model.Finished()},
             {"textColor",prefs.textColor<0?std::string{}:lume::text::Utf8(widget_session::ColorText(prefs.textColor))},
             {"screen",display.screen<0?PrimaryScreen():display.screen},{"screens",std::move(ids)},
-            {"remaining",model.RemainingSeconds()},{"hideFullscreen",display.hideFullscreen},
-            {"topmost",display.topmost},{"hover",display.hoverExpand},{"autoHide",display.autoHide},{"size",SizeName(display.size)},
+            {"remaining",model.RemainingSeconds()},{"hideFullscreen",false},
+            {"topmost",true},{"hover",display.hoverExpand},{"autoHide",display.autoHide},{"size",SizeName(display.size)},
             {"autoPopupEnabled",display.autoPopupEnabled},
             {"material",MaterialName(display.material)},{"shape",ShapeName(display.shape)},{"clockStyle",ClockStyleName(display.clockStyle)},
             {"calendarStyle",CalendarStyleName(display.calendarStyle)},
@@ -966,9 +965,9 @@ struct DynamicIslandSession::Impl {
             RefreshAnalysisVisibility();
             PollNotifications();
             const bool focusChanged=model.Tick(Now());
+            if(focusChanged)Paint();
             if (window_layer::balancedIdle) return;
             RefreshScreens();
-            if(focusChanged)Paint();
             if(!analysisVisible.load(std::memory_order_relaxed))return;
             // Lume Music has priority; otherwise follow the current Windows media
             // session every second so position, track and state stay current.
@@ -1088,8 +1087,6 @@ struct DynamicIslandSession::Impl {
             auto value=display;
             value.size=defaults.size;
             value.material=defaults.material;
-            value.hideFullscreen=defaults.hideFullscreen;
-            value.topmost=defaults.topmost;
             value.hoverExpand=defaults.hoverExpand;
             value.hoverDelayMs=defaults.hoverDelayMs;
             value.animationSpeed=defaults.animationSpeed;
@@ -1127,6 +1124,9 @@ struct DynamicIslandSession::Impl {
         }
         case PageCommand::IslandHideFullscreenOn:case PageCommand::IslandHideFullscreenOff:
         case PageCommand::IslandTopmostOn:case PageCommand::IslandTopmostOff:
+            // Replies keep older clients compatible with the fixed window policy.
+            error.clear();
+            return State(true,true);
         case PageCommand::IslandHoverOn:case PageCommand::IslandHoverOff:
         case PageCommand::IslandAutoHideOn:case PageCommand::IslandAutoHideOff:
         case PageCommand::IslandAnimationSlow:case PageCommand::IslandAnimationNormal:case PageCommand::IslandAnimationFast:
@@ -1142,10 +1142,6 @@ struct DynamicIslandSession::Impl {
         case PageCommand::IslandShapeStandard:case PageCommand::IslandShapeCapsule:case PageCommand::IslandResetAppearance:{
             auto value=display;
             switch(command) {
-            case PageCommand::IslandHideFullscreenOn:value.hideFullscreen=true;break;
-            case PageCommand::IslandHideFullscreenOff:value.hideFullscreen=false;break;
-            case PageCommand::IslandTopmostOn:value.topmost=true;break;
-            case PageCommand::IslandTopmostOff:value.topmost=false;break;
             case PageCommand::IslandHoverOn:value.hoverExpand=true;break;
             case PageCommand::IslandHoverOff:value.hoverExpand=false;break;
             case PageCommand::IslandAnimationSlow:value.animationSpeed=IslandAnimationSpeed::Slow;break;

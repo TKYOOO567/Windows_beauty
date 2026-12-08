@@ -318,7 +318,7 @@ void Scenario(){
         tools->openFile=[&](const auto& path){openedPath=path;};
         IslandWindow island(GetModuleHandleW(nullptr),{},[]{return true;});
         island.SetToolsData(tools);
-        IslandDisplay display;display.autoHide=false;display.hideFullscreen=false;display.topmost=true;
+        IslandDisplay display;display.autoHide=false;
         display.expandedWidgets={dynamic_island::ExpandedWidget::Music,dynamic_island::ExpandedWidget::CalendarWeather,
             dynamic_island::ExpandedWidget::Clock,dynamic_island::ExpandedWidget::System};
         display.calendarStyle=IslandCalendarStyle::ChineseAlmanac;

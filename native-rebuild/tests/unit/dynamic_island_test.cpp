@@ -101,7 +101,7 @@ void AutoPopupScenario() {
     Check(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"initialize auto-popup fixture COM");
     {
         widget::Preferences prefs;prefs.enabled=true;
-        IslandDisplay display;display.topmost=true;display.hideFullscreen=false;
+        IslandDisplay display;
         display.autoPopupEnabled=false;
         IslandWindow window(GetModuleHandleW(nullptr),{});
         Check(window.Start(prefs,display),"start native island with automatic popup disabled");
@@ -263,7 +263,7 @@ void CheckAnimationSettings(){
     }
     BOOL animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
     IslandWindow window(GetModuleHandleW(nullptr),{});widget::Preferences prefs;prefs.enabled=true;
-    IslandDisplay display;display.autoHide=false;display.hideFullscreen=false;
+    IslandDisplay display;display.autoHide=false;
     Check(window.Start(prefs,display),"animation measurement window starts");window.Settle();
     if(animations){
         const auto measure=[&](IslandAnimationSpeed speed,bool expanded){
@@ -1269,11 +1269,16 @@ void CheckNotificationSurface(){
     IslandDisplay display; display.autoHide = false;
     layer::Context policy; policy.foreignForeground = true;
     layer::contextReader = [&]{return policy;}; layer::Start();
-    Check(window.Start(prefs, display), "notification surface starts in the desktop layer"); window.Settle();
+    Check(window.Start(prefs, display), "notification surface starts above applications"); window.Settle();
+    const auto showingNotice=[](const IslandWindow& surface){
+        RECT bounds{};
+        return GetClientRect(surface.Handle(),&bounds) &&
+            bounds.right > IslandPx(300,static_cast<int>(GetDpiForWindow(surface.Handle())));
+    };
     const HWND before = GetForegroundWindow();
     Check(window.ShowNotification(first), "notification is accepted over a normal foreground application"); window.Settle();
     Check((GetWindowLongPtrW(window.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) != 0 &&
-          layer::Overlay(layer::windows.at(window.Handle())), "notification temporarily uses the protected overlay band");
+          layer::AlwaysOnTop(window.Handle()) && showingNotice(window), "notification uses the permanently pinned island");
     Check(GetForegroundWindow() == before, "displaying a notification does not activate the island");
     SaveFrame(window.Frame(), L"notification-message.png");
     RECT targetArea{};GetWindowRect(window.Handle(),&targetArea);
@@ -1282,7 +1287,7 @@ void CheckNotificationSurface(){
     for(const auto state:{QUNS_BUSY,QUNS_APP}){
         systemState=state;SendMessageW(window.Handle(),WM_TIMER,1,0);window.Settle();
         Check((GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)!=0&&
-              layer::Overlay(layer::windows.at(window.Handle()))&&GetForegroundWindow()==before,
+              showingNotice(window)&&GetForegroundWindow()==before,
               "global busy/app activity on another display does not dismiss or retuck the current notification");
     }
     policy.fullscreen.clear();layer::Update(policy);systemState=QUNS_ACCEPTS_NOTIFICATIONS;
@@ -1297,8 +1302,8 @@ void CheckNotificationSurface(){
     Click(window.Handle(), 170, 30); window.Settle();
     Check(activated == 2 && !window.Expanded(), "a click activates only the current notification without opening a todo");
     window.ClearNotifications(); window.Settle();
-    Check(!(GetWindowLongPtrW(window.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
-          !layer::Overlay(layer::windows.at(window.Handle())), "clearing notifications restores the configured desktop band");
+    Check((GetWindowLongPtrW(window.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+          !showingNotice(window), "clearing notifications preserves the pinned idle capsule");
     Click(window.Handle(), 60, 15); window.Settle();
     Check(window.Expanded() && window.Page() == IslandPage::Music, "notifications never add entries to todo reminder history");
     window.Expand(false); window.Settle();
@@ -1309,48 +1314,41 @@ void CheckNotificationSurface(){
     Check(window.ShowNotification(duplicate), "queued duplicate refreshes the existing entry");
     SendMessageW(window.Handle(), WM_TIMER, 7, 0); window.Settle();
     Click(window.Handle(), 170, 30); window.Settle();
-    Check(activated == 6 && !(GetWindowLongPtrW(window.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST),
+    Check(activated == 6 && !showingNotice(window),
           "timer advances the queue once and a queued duplicate activates exactly once");
     for(const auto state:{QUNS_PRESENTATION_MODE,QUNS_QUIET_TIME,QUNS_RUNNING_D3D_FULL_SCREEN,QUNS_NOT_PRESENT}){
         systemState=QUNS_ACCEPTS_NOTIFICATIONS;
         Check(window.ShowNotification(first),"notification can display before a protected global state");
         systemState=state;SendMessageW(window.Handle(),WM_TIMER,1,0);window.Settle();
-        Check(!(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&!window.ShowNotification(first),
+        Check(!showingNotice(window)&&!window.ShowNotification(first),
               "presentation, quiet time, exclusive fullscreen and absent user clear visible notifications and block new content");
     }
     systemState=QUNS_BUSY;
     Check(window.ShowNotification(first), "notification is visible before quiet mode");
     allowed = false; SendMessageW(window.Handle(), WM_TIMER, 1, 0); window.Settle();
-    Check(!(GetWindowLongPtrW(window.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) && !window.ShowNotification(first),
+    Check(!showingNotice(window) && !window.ShowNotification(first),
           "a locked input desktop overrides permissive BUSY and removes visible content");
     allowed = true; policy.foreignForeground = false;
     Check(window.ShowNotice("todo:kept", L"既有待办", L"19:30") && window.ShowNotification(first),
           "notification can queue behind a todo reminder");
     allowed = false; SendMessageW(window.Handle(), WM_TIMER, 1, 0);
     allowed = true; SendMessageW(window.Handle(), WM_TIMER, 7, 0); window.Settle();
-    Check(!(GetWindowLongPtrW(window.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) && activated == 6,
+    Check(!showingNotice(window) && activated == 6,
           "quiet mode also clears notification content queued behind a todo");
     Click(window.Handle(), 60, 15); window.Settle();
     Check(window.Page() == IslandPage::Reminder, "clearing notifications preserves the independent todo reminder history");
     Click(window.Handle(), 370, 66); window.Settle();
     systemState=QUNS_APP;
-    policy.foreignForeground = true; display.hideFullscreen = false;
-    Check(window.SetDisplay(display) && window.ShowNotification(first), "notification starts with idle fullscreen visibility allowed"); window.Settle();
+    policy.foreignForeground = true;
+    Check(window.ShowNotification(first), "notification starts before fullscreen protection"); window.Settle();
     RECT area{}; GetWindowRect(window.Handle(), &area); policy.fullscreen.push_back(area);
-    layer::Update(policy); Pump(30); window.Settle();
-    Check(!window.ShowNotification(first) && !(GetWindowLongPtrW(window.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST),
-          "same-display fullscreen overrides APP even when idle fullscreen visibility is allowed");
+    layer::Update(policy); SendMessageW(window.Handle(),WM_TIMER,1,0); window.Settle();
+    Check(!window.ShowNotification(first) && !showingNotice(window) && IsWindowVisible(window.Handle()),
+          "same-display fullscreen blocks notifications and leaves the pinned island visible");
     policy.fullscreen.clear(); layer::Update(policy); SendMessageW(window.Handle(), WM_TIMER, 1, 0); window.Settle();
     Check(window.ShowNotification(first), "new notifications work after protection clears");
-    window.ClearNotifications(); display.topmost = true;
-    Check(window.SetDisplay(display) && window.ShowNotification(first), "notifications support an explicitly selected overlay island");
-    window.ClearNotifications(); window.Settle();
-    Check((GetWindowLongPtrW(window.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) != 0,
-          "clearing notifications preserves the user's explicit above-applications preference");
-    display.topmost = false;
-    Check(window.SetDisplay(display) && window.ShowNotification(first), "desktop display policy can change after notifications");
     window.Stop(); Check(window.Start(prefs, display), "notification surface restarts"); window.Settle();
-    Check(!(GetWindowLongPtrW(window.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) && activated == 6,
+    Check(!showingNotice(window) && activated == 6,
           "stopping drops pending notification content and callbacks");
     {
         unsigned firstCalls=0,latestCalls=0,otherCalls=0;
@@ -1359,26 +1357,26 @@ void CheckNotificationSurface(){
         IslandNotification other{"wechat:latest",L"微信",L"另一应用提醒",[&]{++otherCalls;},"wechat","wechat"};
         Check(window.ShowNotification(older)&&window.ShowNotification(latest),"a new notification from the same app refreshes its current capsule");
         window.Settle();Click(window.Handle(),170,30);window.Settle();
-        Check(firstCalls==0&&latestCalls==1&&!(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+        Check(firstCalls==0&&latestCalls==1&&!showingNotice(window),
               "same-app refresh activates only the latest callback with no stale capsule left in the queue");
         Check(window.ShowNotification(older)&&window.ShowNotification(other)&&window.ShowNotification(latest),
               "refreshing one application's capsule preserves another application's queued notification");
         window.Settle();Click(window.Handle(),170,30);window.Settle();
-        Check(firstCalls==0&&latestCalls==2&&otherCalls==0&&(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+        Check(firstCalls==0&&latestCalls==2&&otherCalls==0&&showingNotice(window),
               "clicking the refreshed QQ capsule advances to the distinct WeChat group");
         Click(window.Handle(),170,30);window.Settle();
-        Check(otherCalls==1&&!(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+        Check(otherCalls==1&&!showingNotice(window),
               "another app remains independently actionable without duplicate group backlog");
         Check(window.ShowNotification(other)&&window.ShowNotification(older)&&window.ShowNotification(latest),
               "same-app refresh also replaces a queued capsule behind another app");
         window.Settle();Click(window.Handle(),170,30);window.Settle();Click(window.Handle(),170,30);window.Settle();
-        Check(firstCalls==0&&latestCalls==3&&otherCalls==2&&!(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+        Check(firstCalls==0&&latestCalls==3&&otherCalls==2&&!showingNotice(window),
               "queued coalescing retains only the newest callback for that application");
         latest.id="qq:same-id";latest.activate=[&]{latestCalls+=10;};
         Check(window.ShowNotification(latest),"a grouped notification can start after the queue drains");
         latest.activate=[&]{latestCalls+=100;};Check(window.ShowNotification(latest),"a same-id grouped update refreshes instead of duplicating");
         window.Settle();Click(window.Handle(),170,30);window.Settle();
-        Check(latestCalls==103&&!(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+        Check(latestCalls==103&&!showingNotice(window),
               "same-id updates invoke only the latest callback and leave no queued duplicate");
 
         IslandNotification reading{"read:hover",L"QQ",L"把鼠标停留在通知上阅读",{},"qq"};
@@ -1388,13 +1386,13 @@ void CheckNotificationSurface(){
                                    IslandPx(30,static_cast<int>(GetDpiForWindow(window.Handle()))));
         SendMessageW(window.Handle(),WM_MOUSEMOVE,0,point);
         SendMessageW(window.Handle(),WM_TIMER,3,0);window.Settle();
-        Check((GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&!window.Expanded(),
+        Check(showingNotice(window)&&!window.Expanded(),
               "even an already queued hover timer cannot expand away an active transient notification");
         SendMessageW(window.Handle(),WM_TIMER,7,0);window.Settle();
-        Check((GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&!window.Expanded(),
+        Check(showingNotice(window)&&!window.Expanded(),
               "the expiry timer keeps a notification visible while the pointer is reading its capsule");
         SendMessageW(window.Handle(),WM_MOUSELEAVE,0,0);SendMessageW(window.Handle(),WM_TIMER,7,0);window.Settle();
-        Check(!(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+        Check(!showingNotice(window),
               "after the pointer leaves, the next expiry timer dismisses the notification");
         policy.foreignForeground=false;
         Check(window.ShowNotice("todo:hover-preserved",L"普通待办仍可悬停展开",L"19:30"),
@@ -1426,8 +1424,8 @@ void CheckNotificationSurface(){
         Click(detailWindow.Handle(),202,100);detailWindow.Settle();
         Check(detailWindow.Expanded(),"clicking message text does not dismiss the detail page");
         Click(detailWindow.Handle(),374,27);detailWindow.Settle();
-        Check(!detailWindow.Expanded()&&!(GetWindowLongPtrW(detailWindow.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&activated==6,
-              "the close control dismisses reminder details and restores the configured desktop layer");
+        Check(!detailWindow.Expanded()&&!showingNotice(detailWindow)&&activated==6,
+              "the close control dismisses reminder details and restores the idle capsule");
         detailWindow.Expand(true);detailWindow.Settle();
         Check(detailWindow.Expanded()&&detailWindow.Page()==IslandPage::Music&&detailWindow.Frame().pixels!=reminderPixels,
               "reopening the island after closing a reminder returns to its normal content");
@@ -1450,7 +1448,7 @@ void CheckNotificationSurface(){
     for(int step=0;step<30;++step)SendMessageW(detailWindow.Handle(),WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(WHEEL_DELTA)),0);
     detailWindow.Settle();Check(detailWindow.Frame().pixels==longTop,"scrolling back restores the first line and complete title");
     SendMessageW(detailWindow.Handle(),WM_MOUSELEAVE,0,0);SendMessageW(detailWindow.Handle(),WM_TIMER,7,0);detailWindow.Settle();
-    Check(!detailWindow.Expanded()&&!(GetWindowLongPtrW(detailWindow.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+    Check(!detailWindow.Expanded()&&!showingNotice(detailWindow),
           "the original transient display timer expires an opened reminder detail page");
     detailWindow.Expand(true);detailWindow.Settle();
     Check(detailWindow.Expanded()&&detailWindow.Page()==IslandPage::Music&&detailWindow.Frame().pixels!=longTop,
@@ -1462,10 +1460,10 @@ void CheckNotificationSurface(){
     Check(detailWindow.Expanded()&&detailWindow.Frame().pixels==longTop&&activated==6,
           "an incoming application message does not replace an opened reminder or launch an application");
     SendMessageW(detailWindow.Handle(),WM_APP+0x6e3,0,0);detailWindow.Settle();
-    Check(!detailWindow.Expanded()&&(GetWindowLongPtrW(detailWindow.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+    Check(!detailWindow.Expanded()&&showingNotice(detailWindow),
           "an outside click closes details and advances the queued application capsule");
     Click(detailWindow.Handle(),170,30);detailWindow.Settle();
-    Check(activated==7&&!detailWindow.Expanded()&&!(GetWindowLongPtrW(detailWindow.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+    Check(activated==7&&!detailWindow.Expanded()&&!showingNotice(detailWindow),
           "QQ retains its direct-open click behavior after a reminder detail page");
     for(const auto mode:{0,1,2,3}){
         Check(detailWindow.ShowNotification(longReminder),"a reminder can reopen before lifecycle cleanup");detailWindow.Settle();
@@ -1475,7 +1473,7 @@ void CheckNotificationSurface(){
         else if(mode==2){systemState=QUNS_PRESENTATION_MODE;SendMessageW(detailWindow.Handle(),WM_TIMER,1,0);}
         else{detailWindow.Stop();Check(detailWindow.Start(prefs,display),"an island can restart after stopping open reminder details");}
         detailWindow.Settle();
-        Check(!detailWindow.Expanded()&&!(GetWindowLongPtrW(detailWindow.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&activated==7,
+        Check(!detailWindow.Expanded()&&!showingNotice(detailWindow)&&activated==7,
               "notification clearing, lock, protected state and stop remove reminder details without callbacks");
         allowed=true;systemState=QUNS_ACCEPTS_NOTIFICATIONS;
     }
@@ -1561,13 +1559,14 @@ void BrowserOverlayScenario(){
         layer::contextReader=[&]{return policy;};layer::Start();
         IslandWindow window(GetModuleHandleW(nullptr),{});
         widget::Preferences prefs;prefs.enabled=true;
-        IslandDisplay display;display.autoHide=false;display.topmost=false;display.hideFullscreen=true;display.shape=shape;
-        expect(window.Start(prefs,display),"browser fixture starts actual island in desktop layer");window.Settle();
+        IslandDisplay display;display.autoHide=false;display.shape=shape;
+        expect(window.Start(prefs,display),"actual island starts pinned without a layering preference");window.Settle();
+        const HWND island=window.Handle();
         MONITORINFO screen{sizeof(screen)};
         expect(GetMonitorInfoW(MonitorFromWindow(window.Handle(),MONITOR_DEFAULTTONEAREST),&screen)!=FALSE,
                "read actual island monitor for browser geometry");
         const auto monitor=screen.rcMonitor;
-        const RECT normal{monitor.left+50,monitor.top+70,monitor.right-50,monitor.bottom-70};
+        const RECT normal{monitor.left+50,monitor.top,monitor.right-50,monitor.bottom-70};
         const HWND browser=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Browser overlay fixture",WS_OVERLAPPEDWINDOW,
             normal.left,normal.top,normal.right-normal.left,normal.bottom-normal.top,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         expect(browser!=nullptr,"create ordinary application window on private desktop");
@@ -1580,66 +1579,83 @@ void BrowserOverlayScenario(){
             }
             return false;
         };
-        const auto visible=[&](bool wanted,const char* reason){
+        const auto visible=[&](const char* reason){
             const auto until=GetTickCount64()+1800;bool ok=false;
             do{
                 Pump(10);
-                ok=wanted?(IsWindowVisible(window.Handle())&&!layer::Suppressed(window.Handle())&&
-                    (GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&aboveBrowser()):
-                    !IsWindowVisible(window.Handle());
+                ok=(window.Handle()==island&&IsWindowVisible(island)&&!layer::Suppressed(island)&&aboveBrowser()&&
+                    (GetWindowLongPtrW(island,GWL_EXSTYLE)&(WS_EX_TOPMOST|WS_EX_NOACTIVATE))==(WS_EX_TOPMOST|WS_EX_NOACTIVATE));
             }while(!ok&&GetTickCount64()<until);
             expect(ok,reason);
-            if(wanted){
-                Pump(250);
-                expect(IsWindowVisible(window.Handle())&&!layer::Suppressed(window.Handle())&&aboveBrowser(),
-                    "overlay remains visible after ordinary animation and timer processing");
-                const auto frame=window.Frame();
-                expect(!frame.pixels.empty()&&std::any_of(frame.pixels.begin(),frame.pixels.end(),
-                    [](auto pixel){return (pixel>>24)!=0;}),"visible island retains actual rendered foreground pixels");
-            }
+            const auto frame=window.Frame();
+            expect(!frame.pixels.empty()&&std::any_of(frame.pixels.begin(),frame.pixels.end(),
+                [](auto pixel){return (pixel>>24)!=0;}),"visible island retains actual rendered foreground pixels");
         };
         const auto apply=[&](const RECT& bounds,bool maximized,DWORD style,QUERY_USER_NOTIFICATION_STATE state){
             policy={};policy.foreground=browser;policy.foreignForeground=true;
             if(layer::ForegroundCoversMonitor(bounds,monitor,maximized,style,state))policy.fullscreen.push_back(monitor);
             layer::ApplyForegroundProtection(policy,false,state);layer::Update(policy);
-            SetWindowPos(browser,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+            SetWindowPos(browser,HWND_TOP,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,SWP_NOACTIVATE);
             // Use the production tick and animation messages, never force Settle
             // after a visibility transition: that could hide a restoration bug.
             SendMessageW(window.Handle(),WM_TIMER,1,0);
         };
-        display.topmost=true;
-        expect(window.SetDisplay(display),"enabling above-applications applies with a browser already open");
         apply(normal,false,WS_OVERLAPPEDWINDOW,QUNS_ACCEPTS_NOTIFICATIONS);
-        visible(true,"actual island appears above ordinary browser window");
+        visible("actual island appears above an ordinary browser window");
         for(const auto state:{QUNS_BUSY,QUNS_ACCEPTS_NOTIFICATIONS}){
             apply(monitor,true,0x15070000,state);
-            visible(true,"maximized Chromium frame covering monitor does not hide actual overlay island");
+            visible("maximized Chromium frame covering the monitor leaves the actual island visible");
             apply(screen.rcWork,true,0x15070000,state);
-            visible(true,"maximized browser work-area frame preserves overlay");
+            visible("maximized browser work-area frame preserves the actual island");
         }
         apply(monitor,false,WS_POPUP|WS_VISIBLE,QUNS_BUSY);
-        visible(false,"F11-style fullscreen still honors hide-fullscreen option");
-        apply(normal,false,WS_OVERLAPPEDWINDOW,QUNS_ACCEPTS_NOTIFICATIONS);
-        visible(true,"exiting browser fullscreen restores actual island without forced settling");
-        apply(monitor,false,WS_POPUP|WS_VISIBLE,QUNS_BUSY);
-        visible(false,"browser fullscreen hides the island again");
-        display.hideFullscreen=false;
-        expect(window.SetDisplay(display),"hide-fullscreen can be disabled while browser stays fullscreen");
-        visible(true,"disabling hide-fullscreen restores overlay without a browser resize");
+        visible("F11-style fullscreen leaves the actual island visible");
         apply(monitor,false,WS_POPUP|WS_VISIBLE,QUNS_RUNNING_D3D_FULL_SCREEN);
-        visible(false,"exclusive-game protection remains stronger than overlay preference");
+        visible("exclusive-game policy does not hide the actual island HWND");
+        layer::balancedPolicy=[](const auto&){return true;};
+        layer::Refresh();
+        expect(layer::balancedIdle,"balanced background policy is active");
+        SetWindowPos(browser,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+        expect(!aboveBrowser(),"ordinary always-on-top browser initially covers the island");
+        SendMessageW(island,WM_TIMER,1,0);
+        visible("the island recovers topmost stacking during balanced background mode");
+        layer::balancedPolicy={};
+        layer::Refresh();
         apply(normal,false,WS_OVERLAPPEDWINDOW,QUNS_ACCEPTS_NOTIFICATIONS);
-        visible(true,"ordinary browser restores after exclusive-game protection clears");
-        display.hideFullscreen=true;expect(window.SetDisplay(display),"restore normal fullscreen preference");
-        // Negative control: HEAD's previous geometry-only classification treats
-        // an ordinary maximized monitor-sized browser exactly like fullscreen.
-        policy={};policy.foreground=browser;policy.foreignForeground=true;policy.fullscreen.push_back(monitor);
-        layer::Update(policy);SendMessageW(window.Handle(),WM_TIMER,1,0);
-        visible(false,"legacy geometry-only classification reproduces invisible above-applications island");
-        apply(monitor,true,0x15070000,QUNS_BUSY);
-        visible(true,"current maximized-window classification restores the same native island");
+        visible("the same native island remains pinned after fullscreen ends");
+        ShowWindow(island,SW_SHOWMINNOACTIVE);
+        expect(IsIconic(island)!=FALSE,"the fixture can minimize the island without activating it");
+        SendMessageW(island,WM_TIMER,1,0);
+        expect(!IsIconic(island),"the next tick recovers a minimized pinned island");
+        visible("minimization recovery preserves the same visible island");
         expect(GetForegroundWindow()==foreground,"overlay checks never activate the island");
         window.Stop();layer::Stop();layer::contextReader={};DestroyWindow(browser);
+    }
+    {
+        Files files;
+        shell::DynamicIslandSessionOptions options;
+        options.preferencesPath="island-topmost.json";
+        const std::string oldDisplay=R"({"version":1,"topmost":false,"hideFullscreen":true,"size":"large","autoHide":false})";
+        files.values["island-topmost-display.json"]=oldDisplay;
+        shell::DynamicIslandSession session(GetModuleHandleW(nullptr),options,&files);
+        expect(session.Restore()&&!session.Running(),"legacy display settings do not enable a disabled island");
+        expect(State(session)["topmost"]==true&&State(session)["hideFullscreen"]==false&&
+            State(session)["size"]=="large"&&State(session)["autoHide"]==false,
+            "legacy policy is ignored while unrelated display choices load");
+        expect(files.values["island-topmost-display.json"]==oldDisplay,"loading legacy display settings leaves the file intact");
+        session.HandlePage(PageCommand::IslandEnable);
+        const auto island=session.Handle();
+        expect(island&&IsWindowVisible(island)&&layer::AlwaysOnTop(island),"enabling legacy config creates a pinned island");
+        for(auto command:{PageCommand::IslandTopmostOff,PageCommand::IslandHideFullscreenOn}) {
+            const auto reply=nlohmann::json::parse(*session.HandlePage(command));
+            expect(reply["saved"]==true&&reply["topmost"]==true&&reply["hideFullscreen"]==false&&session.Handle()==island,
+                "legacy layer commands keep the same pinned HWND");
+        }
+        session.HandlePage(PageCommand::IslandSizeStandard);
+        const auto saved=nlohmann::json::parse(files.values["island-topmost-display.json"]);
+        expect(saved["topmost"]==true&&saved["hideFullscreen"]==false&&saved["size"]=="standard",
+            "an ordinary save writes the fixed layer policy and the changed setting");
+        session.Shutdown();
     }
     CoUninitialize();std::cout<<"PASS browser overlay scenarios: "<<checks<<" checks; actual island HWNDs, injected browser facts, private non-input desktop\n";
 }
@@ -1736,7 +1752,7 @@ void Scenario(){
         Check(!session.HandlePage(PageCommand::DockEnable),"unrelated commands rejected");
         Check(session.HandlePage(PageCommand::IslandEnable).has_value()&&session.Running(),"enable creates window");
         Check(!weatherActive,"island without a weather widget leaves the shared weather worker idle");
-        Check((GetWindowLongPtrW(session.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)==0,"island stays in the desktop layer by default");
+        Check((GetWindowLongPtrW(session.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)!=0,"island starts pinned above applications");
         Pump(900);Check(IsWindowVisible(session.Handle()),"idle capsule is visible by default");
         Check(GetForegroundWindow()==foreground,"enable never takes focus");
         Check(SendMessageW(session.Handle(),WM_MOUSEACTIVATE,0,0)==MA_NOACTIVATE,"click never activates");
@@ -1785,7 +1801,7 @@ void Scenario(){
         GetClientRect(hwnd,&r);Check(r.right==IslandPx(372,dpi)&&r.bottom==IslandPx(182,dpi),"spring settles at the expanded standard size with navigation");
         Click(hwnd,186,140);Check(controls==1&&last==dynamic_island::Action::Toggle,"real play pause button routes narrow control");
         Click(hwnd,114,140);Click(hwnd,258,140);Check(controls==3&&last==dynamic_island::Action::Next,"previous next route controls");
-        Check(State(session)["hideFullscreen"]==true&&State(session)["size"]=="standard","default display options");
+        Check(State(session)["hideFullscreen"]==false&&State(session)["size"]=="standard","default display options");
         Check(State(session)["shape"]=="capsule","legacy preferences retain floating capsule by default");
         Check(session.SaveCountdownSettings({"距离新年还有",0,false}),"countdown title settings save through the native session");
         Check(State(session)["countdownTitle"]=="距离新年还有","dynamic island state preserves UTF-8 countdown titles");
@@ -1810,34 +1826,35 @@ void Scenario(){
          Check(State(session)["shape"]=="standard"&&State(session)["error"]=="save"&&files.values["island-display.json"]==saved,"failed shape save rolls back native shape and file");files.fail=false;}
         session.HandlePage(PageCommand::IslandSizeLarge);session.HandlePage(PageCommand::IslandHoverOn);
         Check(State(session)["size"]=="large"&&State(session)["hover"]==true&&files.values.count("island-display.json"),"display options persisted beside preferences");
-        {   files.fail=true;const auto saved=files.values["island-display.json"];
-            session.HandlePage(PageCommand::IslandTopmostOn);
-            Check(State(session)["error"]=="save"&&State(session)["topmost"]==false&&session.Running()&&
-                  !(GetWindowLongPtrW(session.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)&&files.values["island-display.json"]==saved,
-                  "failed display save keeps the previous window and file");
-            files.fail=false;}
         session.HandlePage(PageCommand::IslandTopmostOff);
-        Check(session.Running()&&!(GetWindowLongPtrW(session.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),"desktop layer option recreates a non-topmost window");
-        session.HandlePage(PageCommand::IslandTopmostOn);session.HandlePage(PageCommand::IslandSizeStandard);session.HandlePage(PageCommand::IslandHoverOff);
+        Check(session.Handle()==hwnd&&(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST),"legacy layer command keeps the existing pinned window");
+        session.HandlePage(PageCommand::IslandSizeStandard);session.HandlePage(PageCommand::IslandHoverOff);
         {
             RECT island{};GetWindowRect(session.Handle(),&island);
-            const auto overlay=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,L"STATIC",L"Screenshot overlay",WS_POPUP,
+            WNDCLASSW overlayClass{};
+            overlayClass.lpfnWndProc=DefWindowProcW;overlayClass.hInstance=GetModuleHandleW(nullptr);
+            overlayClass.lpszClassName=lume::window_ids::WidgetMenuClass;
+            RegisterClassW(&overlayClass);
+            const auto overlay=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,overlayClass.lpszClassName,L"System overlay probe",WS_POPUP,
                 island.left,island.top,island.right-island.left,island.bottom-island.top,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-            Check(overlay!=nullptr,"create a topmost screenshot overlay probe");
+            Check(overlay!=nullptr,"create a protected overlay probe");
             if(overlay){
                 SetWindowPos(overlay,HWND_TOPMOST,island.left,island.top,island.right-island.left,island.bottom-island.top,
                     SWP_NOACTIVATE|SWP_SHOWWINDOW);
+                SetWindowPos(session.Handle(),HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
                 Pump(1400);
                 bool overlayAboveIsland=false;
                 for(HWND item=GetWindow(session.Handle(),GW_HWNDPREV);item;item=GetWindow(item,GW_HWNDPREV))
                     if(item==overlay){overlayAboveIsland=true;break;}
-                Check(overlayAboveIsland,"the island does not reclaim the topmost position over a screenshot overlay");
+                Check(overlayAboveIsland&&(GetWindowLongPtrW(session.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+                      "the island regains the topmost band directly below a protected overlay");
                 DestroyWindow(overlay);
             }
+            UnregisterClassW(overlayClass.lpszClassName,overlayClass.hInstance);
         }
         session.HandlePage(PageCommand::IslandHideFullscreenOff);
         Check(State(session)["hideFullscreen"]==false&&State(session)["topmost"]==true&&
-              (GetWindowLongPtrW(session.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),"island-only layering and fullscreen choices apply to the actual native window");
+              (GetWindowLongPtrW(session.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),"legacy layer choices preserve the native window policy");
         session.HandlePage(PageCommand::IslandHideFullscreenOn);
         session.HandlePage(PageCommand::IslandMaterialFrosted);Check(State(session)["material"]=="frosted-glass","material persisted");
         session.HandlePage(PageCommand::IslandMaterialNone);
@@ -1862,7 +1879,7 @@ void Scenario(){
         Check(colors.textColor==0xc00089&&colors.backgroundColor==0x388561&&colors.solidColor==0x5655ae&&
               colors.textAlpha==190&&colors.backgroundAlpha==128&&colors.solidAlpha==80&&colors.countUp,
               "countdown custom colors and opacity survive restart");
-        Check(State(restored)["topmost"]==true&&State(restored)["hideFullscreen"]==true&&State(restored)["hover"]==false&&
+        Check(State(restored)["topmost"]==true&&State(restored)["hideFullscreen"]==false&&State(restored)["hover"]==false&&
               State(restored)["autoHide"]==false&&State(restored)["material"]=="none"&&State(restored)["shape"]=="standard",
               "display options including unchecked auto-hide survive restart");restored.Shutdown();
         files.values["broken.json"]="bad data";options.preferencesPath="broken.json";
@@ -1881,16 +1898,16 @@ void Scenario(){
         Check(legacy.Restore()&&!legacy.Running(),"legacy side/workspace settings never activate a disabled island");
         const auto state=State(legacy);
         Check(!state.contains("customization")&&state["size"]=="large"&&state["material"]=="liquid-glass"&&state["countdownStyle"]=="standard"&&
-              state["topmost"]==false&&state["autoHide"]==false,"legacy customization is ignored while ordinary display settings survive");
+              state["topmost"]==true&&state["autoHide"]==false,"legacy customization is ignored while ordinary display settings survive");
         Check(legacyFiles.values["legacy-display.json"]==display,"loading legacy settings does not rewrite user data");
         Check(legacy.HandlePage(PageCommand::IslandSizeSmall).has_value(),"ordinary settings remain editable");
         const auto saved=nlohmann::json::parse(legacyFiles.values["legacy-display.json"]);
-        Check(!saved.contains("customization")&&saved["size"]=="small"&&saved["topmost"]==false&&saved["autoHide"]==false,
+        Check(!saved.contains("customization")&&saved["size"]=="small"&&saved["topmost"]==true&&saved["autoHide"]==false,
               "next explicit save retires customization and preserves ordinary settings");
         Check(legacy.HandlePage(PageCommand::IslandResetAppearance).has_value(),"appearance reset is supported while disabled");
         const auto reset=nlohmann::json::parse(legacyFiles.values["legacy-display.json"]);
         Check(reset["shape"]=="standard"&&reset["material"]=="none"&&reset["size"]=="standard"&&
-              reset["topmost"]==false&&reset["autoHide"]==false,
+              reset["topmost"]==true&&reset["autoHide"]==false,
               "appearance reset restores material and size without changing the shape or visibility settings");
     }
     {
@@ -2292,28 +2309,8 @@ void Scenario(){
         SendMessageW(window.Handle(),WM_MOUSEHWHEEL,MAKEWPARAM(0,static_cast<WORD>(WHEEL_DELTA)),0);window.Settle();
         Check(window.Page()==IslandPage::Music,"sideways scrolling wraps from reminders to the components page");
         window.Expand(false);window.Settle();
-        display.topmost=false;Check(window.SetDisplay(display),"desktop layer option applies");
-        Check(!(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),"a reminder-capable island remains below applications");
-        {
-            using namespace platform::windows::window_layer;
-            Context policy;contextReader=[&]{return policy;};Start();
-            display.topmost=true;display.hideFullscreen=true;display.autoHide=false;
-            Check(window.SetDisplay(display),"explicit overlay starts in the shared policy");window.Settle();
-            Check(IsWindowVisible(window.Handle())&&(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
-                  "actual island window can show above normal applications");
-            RECT area{};GetWindowRect(window.Handle(),&area);
-            policy.foreignForeground=true;policy.fullscreen.push_back(area);Update(policy);Pump(50);window.Settle();
-            Check(!IsWindowVisible(window.Handle()),"actual island hides immediately for fullscreen with the option enabled");
-            display.hideFullscreen=false;Check(window.SetDisplay(display),"fullscreen visibility preference applies live");window.Settle();
-            Check(IsWindowVisible(window.Handle())&&!Suppressed(window.Handle()),"actual island resumes over ordinary fullscreen when explicitly allowed");
-            policy.exclusive=true;Update(policy);Pump(50);window.Settle();
-            Check(!IsWindowVisible(window.Handle()),"actual island still yields to exclusive game protection");
-            policy={};Update(policy);Pump(1100);window.Settle();
-            Check(IsWindowVisible(window.Handle()),"actual island restores after game protection clears");
-            display.topmost=false;display.hideFullscreen=true;Check(window.SetDisplay(display),"desktop layer can be restored");window.Settle();
-            Check(!(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),"desktop layer clears native topmost state");
-            Stop();contextReader={};
-        }
+        Check(IsWindowVisible(window.Handle())&&(GetWindowLongPtrW(window.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),
+              "the reminder-capable island remains pinned after collapsing");
         window.SetTodoSource({});
         window.Stop();Check(window.Frame().pixels.empty(),"stop frees rendered bitmap");
     }

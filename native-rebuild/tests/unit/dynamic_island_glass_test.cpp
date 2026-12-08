@@ -23,9 +23,9 @@ bool GlassShown(HWND island){
     const HWND glass=GlassOf(island);
     return glass&&IsWindowVisible(glass)&&IsWindowVisible(island);
 }
-void Material(IslandMaterial material,bool topmost,const char* reason){
+void Material(IslandMaterial material,const char* reason){
     platform::windows::IslandWindow window(GetModuleHandleW(nullptr),{});
-    IslandDisplay display;display.material=material;display.topmost=topmost;
+    IslandDisplay display;display.material=material;
     display.animationSpeed=platform::windows::IslandAnimationSpeed::Fast;
     display.bounce=platform::windows::IslandBounce::Bouncy;
     widget::Preferences prefs;prefs.enabled=true;
@@ -47,15 +47,13 @@ void Material(IslandMaterial material,bool topmost,const char* reason){
     Check(window.SetDisplay(display),"attached shape applies while glass is running");Pump(500);
     Check(GlassShown(window.Handle()),"glass stays when switching to attached shape");
     window.Expand(false);Pump(500);Check(GlassShown(window.Handle()),"attached compact glass stays visible");
-    if(topmost) {
+    {
         using namespace platform::windows::window_layer;
         Context next;contextReader=[&]{return next;};Start();
         RECT bounds{};GetWindowRect(window.Handle(),&bounds);
         next.foreignForeground=true;next.fullscreen.push_back(bounds);next.exclusive=true;
         Update(next);Pump(150);
-        Check(!IsWindowVisible(window.Handle())&&!GlassShown(window.Handle()),"exclusive protection hides the actual overlay island and its glass together");
-        next={};Update(next);Pump(1400);
-        Check(GlassShown(window.Handle()),"actual overlay glass restores with its island after protection clears");
+        Check(IsWindowVisible(window.Handle())&&GlassShown(window.Handle()),"the pinned island keeps its glass with fullscreen protection active");
         Stop();contextReader={};
     }
     window.Stop();
@@ -87,9 +85,8 @@ void Switch(IslandMaterial material,const char* reason){
 }
 int main(){
     Check(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"COM initialization");
-    Material(IslandMaterial::Liquid,true,"liquid glass above windows");
-    Material(IslandMaterial::Frosted,true,"frosted glass above windows");
-    Material(IslandMaterial::Liquid,false,"liquid glass in the desktop layer");
+    Material(IslandMaterial::Liquid,"liquid glass above windows");
+    Material(IslandMaterial::Frosted,"frosted glass above windows");
     Switch(IslandMaterial::Liquid,"switching a running island to liquid glass");
     Switch(IslandMaterial::Frosted,"switching a running island to frosted glass");
     CoUninitialize();

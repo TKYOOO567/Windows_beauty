@@ -189,7 +189,7 @@ Json Run(const IslandMonitor& monitor, const std::string& mode, unsigned rounds)
         }
     }
     IslandWindow island(module, {});
-    IslandDisplay display; display.autoHide = false; display.topmost = true; display.hideFullscreen = false;
+    IslandDisplay display; display.autoHide = false;
     display.material = IslandMaterial::None; display.shape = IslandShape::Standard; display.size = IslandSize::Standard;
     display.bounce = IslandBounce::Bouncy;
     display.expandedWidgets = {dynamic_island::ExpandedWidget::CalendarWeather, dynamic_island::ExpandedWidget::Todos};

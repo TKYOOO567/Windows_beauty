@@ -140,13 +140,15 @@ test('actual management pages animate every switch family and both dropdown impl
         await page.locator('[data-tab="settings"]').click();
         record.island=await sampleSwitch(page,'[data-action="dynamicIsland-autoHide"]',theme+'-island',output);
         record.islandOff=await sampleSwitch(page,'[data-action="dynamicIsland-autoHide"]',theme+'-island-off',output);
-        record.settingSelect=await sampleMenu(page,'#dynamicIsland-layer','#dynamicIsland-layer-options',theme+'-setting-select',output);
         await page.locator('[data-tab="notifications"]').click();
         record.notification=await sampleSwitch(page,'[data-island-notification-key="waterEnabled"]',theme+'-notification',output);
         record.notificationOff=await sampleSwitch(page,'[data-island-notification-key="waterEnabled"]',theme+'-notification-off',output);
         await page.emulateMedia({reducedMotion:'reduce'});
         record.reduced=await page.locator('[data-island-notification-key="waterEnabled"] span').evaluate(node=>getComputedStyle(node).transitionDuration);
         assert.equal(record.reduced,'0s','reduced motion remains supported');
+        await page.emulateMedia({reducedMotion:'no-preference'});
+        await page.evaluate(()=>motionRegression.navigate('clock'));
+        record.settingSelect=await sampleMenu(page,'#clock-style','#clock-style-options',theme+'-setting-select',output);
         assert.deepEqual(errors,[]);
       } finally {await page.close();}
     }

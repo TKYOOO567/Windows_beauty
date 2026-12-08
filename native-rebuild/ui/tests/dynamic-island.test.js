@@ -89,6 +89,7 @@ test('island shows expanded widgets and style choices without a live or compact 
     assert.match(home,/data-island-shape="standard"/);
     assert.match(home,/data-island-shape="capsule"/);
     const settings=islandPage(state);
+    assert.match(settings,language==='en'?/Always on top/:/始终置顶/);
     assert.doesNotMatch(settings,/dynamicIsland-(?:toggle|hover|expand|collapse)|island-preview|正在播放|Now playing/);
     assert.doesNotMatch(settings,/dynamicIsland-focus|25-minute|专注/);
     assert.doesNotMatch(settings,/dynamicIsland-(?:customIcons|overview|leftStyle|rightStyle|card)|data-island-card|多组件工作台/);
@@ -102,8 +103,8 @@ test('island shows expanded widgets and style choices without a live or compact 
   assert.doesNotMatch(islandPage(active),/dynamicIsland-hideIdle/);
   assert.match(islandPage(active),/data-action="dynamicIsland-autoHide"/);
   assert.doesNotMatch(islandPage(active),/data-action="dynamicIsland-hideFullscreen"/);
-  assert.match(islandPage(active),/id="dynamicIsland-layer"/);
-  assert.match(islandPage(active),/data-select-value="above"/);
+  assert.match(islandPage(active),/data-island-layer/);
+  assert.doesNotMatch(islandPage(active),/id="dynamicIsland-layer"|data-select-value="above"/);
   assert.doesNotMatch(islandPage(active),/全屏时隐藏/);
   assert.match(islandPage(active),/空闲时隐藏/);
   assert.doesNotMatch(islandPage(active),/无活动时自动隐藏/);

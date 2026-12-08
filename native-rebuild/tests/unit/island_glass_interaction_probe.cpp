@@ -132,8 +132,6 @@ Json RunCase(const IslandMonitor& monitor, IslandMaterial material, IslandSize s
     IslandWindow island(GetModuleHandleW(nullptr), {});
     IslandDisplay display;
     display.autoHide = false;
-    display.topmost = true;
-    display.hideFullscreen = false;
     display.material = material;
     display.shape = IslandShape::Standard;
     display.size = size;
@@ -362,7 +360,7 @@ Json RunHover(const std::vector<IslandMonitor>& monitors, const std::filesystem:
     const unsigned hold = EnvironmentNumber("LUME_GLASS_PROBE_HOVER_HOLD_MS", 800, 200, 5000);
     const unsigned leave = EnvironmentNumber("LUME_GLASS_PROBE_HOVER_LEAVE_MS", 1200, 500, 5000);
     IslandDisplay display;
-    display.screen = 0; display.autoHide = display.topmost = display.hoverExpand = true;
+    display.screen = 0; display.autoHide = display.hoverExpand = true;
     display.hoverDelayMs = delay; display.material = IslandMaterial::None;
     display.shape = IslandShape::Standard; display.size = IslandSize::Standard;
     display.bounce = IslandBounce::Bouncy; display.animationSpeed = IslandAnimationSpeed::Normal;
@@ -412,7 +410,7 @@ Json RunHover(const std::vector<IslandMonitor>& monitors, const std::filesystem:
         {"hold_after_delay_ms", hold}, {"leave_pump_ms", leave}, {"material", "none"}, {"shape", "standard"},
         {"size", "standard"}, {"animation_speed", "normal"}, {"bounce", "bouncy"}, {"expanded_layout", 53},
         {"left_widget", "uv"}, {"right_widget", "none"}, {"auto_hide", true}, {"hover_expand", true},
-        {"topmost", true}, {"hide_fullscreen", display.hideFullscreen}, {"windows", windows},
+        {"topmost", true}, {"hide_fullscreen", false}, {"windows", windows},
         {"cycles", cycles}, {"timing", timing},
         {"note", "Own HWND mouse messages and real hover/collapse timers; no physical pointer movement, settings or permission changes. Queued physical-pointer leave is ignored only during synthetic hold. Frame gaps include intentional hover/collapse dwell and are not presented-frame loss. Thread CPU is an accounting delta, so a short dispatch can show zero. Trace metadata is stored after timed calls; JSON is written only after measurement. Fixed sample media/weather/two todos. No DynamicIslandSession notifications, manager WebView preview, DockSession, real todo-store or other production Shell work."}};
 }

@@ -58,7 +58,8 @@ constexpr UINT_PTR TickTimer = 1, AnimationTimer = 2, HoverTimer = 3, CollapseTi
 constexpr UINT EditHintDelayMs = 500;
 constexpr float EditHintAnimationSeconds = .28f;
 constexpr UINT ForegroundMessage = WM_APP + 0x6e2, OutsideMessage = WM_APP + 0x6e3, FrameMessage = WM_APP + 0x6e4,
-               PerformanceMessage = WM_APP + 0x6e5, FileIconMessage = WM_APP + 0x6e6,ToolsChangedMessage=WM_APP+0x6e7;
+               PerformanceMessage = WM_APP + 0x6e5, FileIconMessage = WM_APP + 0x6e6,ToolsChangedMessage=WM_APP+0x6e7,
+               RestackMessage = WM_APP + 0x6e8;
 // Base sizes in DIP before the size option scales them.
 constexpr float IdleWidth = 120, IdleHeight = 30;
 constexpr float CompactWidth = 236, CompactHeight = 34;
@@ -259,7 +260,7 @@ struct IslandWindow::Impl {
     std::shared_ptr<const WidgetBitmap> cover;
     std::string coverKey;
     std::uint32_t accent = 0x30d158;
-    bool expanded = false, hoverExpanded = false, hovered = false, suppressed = false, visible = false;
+    bool expanded = false, hoverExpanded = false, hovered = false, visible = false;
     int pressed = -1, hoverHit = -1;
     POINT pressPoint{};
     bool draggingFile=false;
@@ -354,7 +355,6 @@ struct IslandWindow::Impl {
     NotificationIconCache notificationIcons;
     mutable std::string notificationDisplayStatus;
     std::function<bool()> notificationAllowed;
-    bool transientLayer = false;
     int pageDirection = 1;          // +1 slides in from the right, -1 from the left.
     std::vector<WidgetRect> reminderRows;
     struct WorkspaceHit { WidgetRect rect; int action; std::optional<IslandTodo> todo; };
@@ -388,12 +388,14 @@ struct IslandWindow::Impl {
     ULONGLONG activeUntil = 0;
     ULONGLONG automaticActiveUntil = 0;
     HWINEVENTHOOK foregroundHook = nullptr;
+    bool restackPending = false;
     bool watchingOutside=false;
     bool menuOpen = false, animating = false;
     WidgetMaterialRuntime glass;
     LumeMaterialParameters lastGlass{};
     EditWidget editWidget;
     static inline std::vector<Impl*> instances;
+    static inline HWINEVENTHOOK zOrderHook = nullptr;
     static inline HHOOK outsideHook=nullptr;  // Shared only while at least one island is expanded.
 
     Impl(HINSTANCE i, Act a, std::function<bool()> allow = {}, EditWidget edit = {})
@@ -418,9 +420,7 @@ struct IslandWindow::Impl {
         return GetMonitorInfoW(MonitorFromPoint({0,0},MONITOR_DEFAULTTOPRIMARY),&info)!=FALSE;
     }
     bool Glass() const { return display.material != IslandMaterial::None; }
-    bool AboveApplications() const { return display.topmost || transientLayer; }
     bool Attached() const {return display.shape==IslandShape::Standard;}
-    bool Wanted() const { return !suppressed; }  // The idle pill always shows.
     bool Workspace() const {
         return display.expandedWidgets.size()!=1||display.expandedWidgets.front()!=dynamic_island::ExpandedWidget::Music;
     }
@@ -501,7 +501,7 @@ struct IslandWindow::Impl {
         if(!expanded&&!notice&&HasCompactWidgets()){
             width.target=260.f;height.target=36.f;
         }
-        presence.target = Wanted() ? 1.f : 0.f;
+        presence.target = 1.f;
         const bool idle = display.autoHide && GetTickCount64() >= std::max(activeUntil, automaticActiveUntil);
         tuck.target = idle && !hovered && !expanded && !notice ? 1.f : 0.f;
     }
@@ -535,7 +535,6 @@ struct IslandWindow::Impl {
             if (copyFeedback) {
                 copyFeedback = false;
                 KillTimer(hwnd, CopyFeedbackTimer);
-                SyncNoticeLayer();
             }
         }
         SyncIdleTimer();
@@ -549,16 +548,16 @@ struct IslandWindow::Impl {
     void Animate() {
         if (!hwnd) return;
         Targets();
-        if (presence.target > 0 && !visible) {
+        if (!visible) {
             // Appear as a small droplet that springs open, like the iOS island.
             width.Snap(width.target * .5f);
             height.Snap(height.target * .72f);
             presence.Snap(0);
             Targets();  // Snap() also moved the targets.
-            Show(true);
+            Show();
         }
         Pulse();
-        if (suppressed || !Animations()) { Settle(); return; }
+        if (!Animations()) { Settle(); return; }
         // Step once per composed display frame (DwmFlush) with a precise clock;
         // a 15 ms timer drifts against the 15.6 ms tick and visibly judders.
         if (!animating) { animating = true; lastSeconds = Seconds(); clock.Start(hwnd, FrameMessage); }
@@ -574,8 +573,7 @@ struct IslandWindow::Impl {
         pageFade.Snap(1);
         shape.Snap(shape.target);
         StopClock();
-        if (presence.x <= 0) { Show(false); return; }
-        if (!visible) Show(true);
+        if (!visible) Show();
         Place();
     }
     void StopClock() {
@@ -702,7 +700,6 @@ struct IslandWindow::Impl {
             presence.Snap(presence.target);
             tuck.Snap(tuck.target);
             shape.Snap(shape.target);
-            if (presence.x <= 0) { Show(false); return; }
         }
         Place();
     }
@@ -710,9 +707,9 @@ struct IslandWindow::Impl {
     // the repaint timer runs just while they are visible.
     bool BarsShown() const {
         if (notice && notice->transient && notice->audioLevel)
-            return visible && !suppressed && notice->presentationActive && tuck.target < 1 &&
+            return visible && notice->presentationActive && tuck.target < 1 &&
                 (!notice->audioPlaying || notice->audioPlaying());
-        return visible && !suppressed && view.media.playing && !notice && tuck.target < 1 &&
+        return visible && view.media.playing && !notice && tuck.target < 1 &&
                (!expanded ? !HasCompactWidgets() :
                 page == IslandPage::Music && (!Workspace()||dynamic_island::HasExpandedWidget(display.expandedWidgets,dynamic_island::ExpandedWidget::Music)));
     }
@@ -721,19 +718,24 @@ struct IslandWindow::Impl {
         if (BarsShown()) SetTimer(hwnd, BarsTimer, notice && notice->voiceCaption ? 30 : 80, nullptr);
         else KillTimer(hwnd, BarsTimer);
     }
-    void Show(bool show) {
-        if (!hwnd || visible == show) return;
-        if(!show)StopClockFlip();
-        visible = show;
+    void Restack() {
+        if (!hwnd || !visible) return;
+        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        const bool hidden = !IsWindowVisible(hwnd);
+        if (!hidden && !desktop_level::NeedsTopmostPlacement(hwnd)) return;
+        const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
+        const HWND anchor = desktop_level::TopmostInsertAfter(hwnd);
+        const bool placed = anchor == HWND_TOPMOST ?
+            SetWindowPos(hwnd, anchor, 0, 0, 0, 0, flags) != FALSE :
+            surface_z_order::PlaceBelow(hwnd, anchor, flags);
+        if (placed) desktop_level::KeepOwnedGlassBelow(hwnd);
+    }
+    void Show() {
+        if (!hwnd || visible) return;
+        visible = true;
         Pulse();
-        if (!show) { DetachGlass(); window_layer::WantHidden(hwnd); ShowWindow(hwnd, SW_HIDE); return; }
         Place();
-        if (AboveApplications())
-            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        else {
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            desktop_level::Place(hwnd, true);
-        }
+        Restack();
     }
     bool Place() {
         if (!hwnd || !canvas || !visible) return false;
@@ -796,7 +798,7 @@ struct IslandWindow::Impl {
     }
     // Glass follows the capsule's live size, radius and fade.
     void SubmitGlass() {
-        if (!Glass() || !visible || suppressed) { DetachGlass(); return; }
+        if (!Glass() || !visible) { DetachGlass(); return; }
         const float scale = ScaleFactor();
         LumeMaterialParameters p{};
         p.size = sizeof(p);
@@ -1715,7 +1717,7 @@ struct IslandWindow::Impl {
                 {x+w-90,footY,90,20},10,0xffffff,.38f*alpha,WidgetTextWeight::Medium,WidgetTextAlign::Right);
     }
     bool ClockFlipShown()const{
-        return visible&&!suppressed&&expanded&&!notice&&!notificationDetail&&!sampleRendering&&tuck.target<1&&
+        return visible&&expanded&&!notice&&!notificationDetail&&!sampleRendering&&tuck.target<1&&
             page==IslandPage::Music&&display.clockStyle==IslandClockStyle::Flip&&
             dynamic_island::HasExpandedWidget(display.expandedWidgets,dynamic_island::ExpandedWidget::Clock);
     }
@@ -2114,9 +2116,7 @@ struct IslandWindow::Impl {
     }
     bool ShowNotice(const std::string& id, const std::wstring& title, const std::wstring& time,
                     std::function<void()> shown) {
-        // In the desktop layer windows may cover the island, so the reminder
-        // would count as delivered unseen; the normal popup takes it instead.
-        if (!hwnd || suppressed || window_layer::Suppressed(hwnd)) return false;
+        if (!hwnd) return false;
         if(window_layer::enabled && window_layer::ReadContext().foreignForeground)return false;
         const bool waiting = notice && (notice->transient || notice->id != id);
         if (waiting && queued.size() >= static_cast<std::size_t>(MaxReminders)) return false;
@@ -2140,7 +2140,6 @@ struct IslandWindow::Impl {
     }
     const char* NotificationBlockReason() const {
         if (!hwnd || !prefs.enabled) return "stopped";
-        if (suppressed || window_layer::Suppressed(hwnd)) return "suppressed";
         MONITORINFO monitor{sizeof(monitor)}; RECT area{};
         if(ReadMonitor(monitor))area=monitor.rcWork;else GetWindowRect(hwnd,&area);
         // Use the target screen, including while the idle capsule is tucked
@@ -2173,27 +2172,8 @@ struct IslandWindow::Impl {
         }
         return notificationDisplayStatus=="ready";
     }
-    void SyncNoticeLayer() {
-        const bool next = copyFeedback || (notice && notice->transient);
-        if (transientLayer == next) return;
-        transientLayer = next;
-        if (!hwnd) return;
-        window_layer::ConfigureIsland(hwnd, AboveApplications(), transientLayer || display.hideFullscreen);
-        if (AboveApplications()) {
-            RemovePropW(hwnd, lume::window_ids::DesktopWidgetProp);
-            desktop_level::Forget(hwnd);
-            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-        } else {
-            SetPropW(hwnd, lume::window_ids::DesktopWidgetProp, reinterpret_cast<HANDLE>(1));
-            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-            desktop_level::Place(hwnd, false);
-        }
-    }
     void ArmNotice() {
         copyFeedback=false;copiedHit=-1;KillTimer(hwnd,CopyFeedbackTimer);
-        SyncNoticeLayer();
         if (!notice || !hwnd) return;
         const UINT duration = notice->transient ? notice->durationMs : NoticeMilliseconds;
         SetTimer(hwnd, NoticeTimer, duration, nullptr);
@@ -2289,13 +2269,12 @@ struct IslandWindow::Impl {
         if (all) queued.clear();
         while (!queued.empty() && queued.front().transient &&
                (queued.front().expiresAt <= GetTickCount64() || !NotificationsAllowed())) queued.pop_front();
-        if (!queued.empty() && hwnd && !suppressed) {
+        if (!queued.empty() && hwnd) {
             notice = queued.front();
             queued.pop_front();
             ArmNotice();
             return;
         }
-        SyncNoticeLayer();
         Activity(LeaveDelay);
         Animate();
     }
@@ -2704,45 +2683,44 @@ struct IslandWindow::Impl {
         return shapeMask.Apply(bitmap,w,h,radius,mix,scale);
     }
 
-    // --- Fullscreen and games ------------------------------------------------
+    // --- Foreground and stacking ---------------------------------------------
 
-    // Returns true when an exclusive fullscreen game, a presentation, or a
-    // window covering this monitor is in front. QUNS_BUSY alone is not used: it
-    // also reports fullscreen windows on other monitors.
-    bool FullscreenInFront() const {
-        RECT area{}; MONITORINFO monitorInfo{sizeof(monitorInfo)};
-        if(hwnd)GetWindowRect(hwnd,&area);
-        if(IsRectEmpty(&area)&&ReadMonitor(monitorInfo))area=monitorInfo.rcMonitor;
-        return window_layer::balancedIdle || window_layer::Protected(area,window_layer::ReadContext(),display.hideFullscreen)||window_layer::Suppressed(hwnd);
-    }
     void CheckForeground() {
+        Restack();
         const bool hasNotifications = (notice && notice->transient) ||
             std::any_of(queued.begin(), queued.end(), [](const Notice& item) { return item.transient; });
         if (hasNotifications && !NotificationsAllowed()) ClearNotifications();
-        const bool next = FullscreenInFront();
-        if (next == suppressed) return;
-        suppressed = next;
-        if (suppressed) { copyFeedback=false;copiedHit=-1;PresentNotice(false); expanded = hoverExpanded = notificationDetail = false; notice.reset(); queued.clear(); SyncNoticeLayer(); WatchOutside(false); SyncPerformance(); Settle(); }  // Leave at once, no animation over a game.
-        else Animate();
-        Pulse();
     }
     static void CALLBACK ForegroundEvent(HWINEVENTHOOK hook, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
         for(const auto current:instances)
             if(current->foregroundHook==hook&&current->hwnd)PostMessageW(current->hwnd,ForegroundMessage,0,0);
+    }
+    static void CALLBACK ZOrderEvent(HWINEVENTHOOK, DWORD event, HWND changed, LONG object, LONG child, DWORD, DWORD) {
+        if (!changed || object != OBJID_WINDOW || child != CHILDID_SELF) return;
+        if (event != EVENT_OBJECT_DESTROY && event != EVENT_OBJECT_SHOW && event != EVENT_OBJECT_HIDE &&
+            event != EVENT_OBJECT_REORDER && event != EVENT_OBJECT_LOCATIONCHANGE) return;
+        // A reorder may be published on the desktop container as well as
+        // on the affected window. Keep ordinary foreground geometry changes
+        // for notification protection when an application enters fullscreen.
+        if (IsWindow(changed) && changed != GetDesktopWindow()) {
+            if (GetAncestor(changed, GA_ROOT) != changed) return;
+            if (!(GetWindowLongPtrW(changed, GWL_EXSTYLE) & WS_EX_TOPMOST) && changed != GetForegroundWindow()) return;
+        }
+        for (auto* current : instances)
+            if (current->visible && current->hwnd && !current->restackPending)
+                current->restackPending = PostMessageW(current->hwnd, RestackMessage, 0, 0) != FALSE;
     }
 
     // --- Lifecycle -----------------------------------------------------------
 
     bool Start(const widget::Preferences& next, const IslandDisplay& options) {
         prefs = next;
-        if (hwnd && display.topmost!=options.topmost) Stop();
         const bool popupChanged = display.autoPopupEnabled != options.autoPopupEnabled;
         display = options;
         todoCacheValid = false;
         calendarInfo.clear();
         if (hwnd) {
             if (popupChanged) ReconcileAutoPopup();
-            window_layer::ConfigureIsland(hwnd,AboveApplications(),transientLayer || display.hideFullscreen);
             SyncFileIcons();
             SyncPerformance();
             CheckForeground();Animate();return true;
@@ -2755,13 +2733,13 @@ struct IslandWindow::Impl {
         if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
         expanded = hoverExpanded = hovered = visible = false;
         InvalidateDisplayTiming();
-        const DWORD style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (display.topmost ? WS_EX_TOPMOST : 0);
+        const DWORD style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
         MONITORINFO target{sizeof(target)};
         ReadMonitor(target);
         hwnd = CreateWindowExW(style, ClassName, L"Lume", WS_POPUP,
             target.rcWork.left+(target.rcWork.right-target.rcWork.left)/2,target.rcWork.top,1,1,nullptr,nullptr,instance,this);
         if (!hwnd) return false;
-        if(!window_layer::Register(hwnd,window_layer::Kind::Island,nullptr,display.topmost,display.hideFullscreen)){Stop();return false;}
+        if(!window_layer::Register(hwnd,window_layer::Kind::Island,nullptr,true,false,true)){Stop();return false;}
         lastClipboardSequence=GetClipboardSequenceNumber();
         fileIconTarget=hwnd;
         compactData.Refresh();compactData.files=static_cast<unsigned>(tools->files.size());
@@ -2770,13 +2748,14 @@ struct IslandWindow::Impl {
         SyncFileIcons();
         canvas = std::make_unique<WidgetCanvas>();
         RefreshTools(false);
-        if (!display.topmost) SetPropW(hwnd, lume::window_ids::DesktopWidgetProp, reinterpret_cast<HANDLE>(1));
         if (!SetTimer(hwnd, TickTimer, 1000, nullptr)) { Stop(); return false; }
         SyncPerformance();
         instances.push_back(this);
         foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, ForegroundEvent, 0, 0,
                                          WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-        suppressed = FullscreenInFront();
+        if (!zOrderHook)
+            zOrderHook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, nullptr, ZOrderEvent, 0, 0,
+                                         WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         Targets();
         width.Snap(width.target);
         height.Snap(height.target);
@@ -2839,6 +2818,8 @@ struct IslandWindow::Impl {
         DetachGlass();
         if (foregroundHook) { UnhookWinEvent(foregroundHook); foregroundHook = nullptr; }
         instances.erase(std::remove(instances.begin(),instances.end(),this),instances.end());
+        if (instances.empty() && zOrderHook) { UnhookWinEvent(zOrderHook); zOrderHook = nullptr; }
+        restackPending = false;
         if (hwnd) {
             const auto old = hwnd;
             if(clipboardListening)RemoveClipboardFormatListener(old);
@@ -2885,7 +2866,7 @@ struct IslandWindow::Impl {
         if (next && notice && notice->transient && !notice->activate && !notificationDetail) { OpenNotificationDetail(); return; }
         if (!hwnd || expanded == next) return;
         if(next&&copyFeedback&&tools->clipboardEnabled){page=IslandPage::Clipboard;homeSelectedExplicitly=false;}
-        copyFeedback=false;copiedHit=-1;KillTimer(hwnd,CopyFeedbackTimer);SyncNoticeLayer();
+        copyFeedback=false;copiedHit=-1;KillTimer(hwnd,CopyFeedbackTimer);
         if(!next){ClearEditHint();hoveredWidget.reset();SetHistoryDetail(0);}
         StopClockFlip();GetLocalTime(&compactData.time);clockFlip.Observe(compactData.time,GetTickCount64(),false);
         if (next && notice && notice->transient && !notificationDetail) ClearNotifications();
@@ -3001,7 +2982,7 @@ struct IslandWindow::Impl {
         }
         if(!tools->clipboardEnabled){
             KillTimer(hwnd,ClipboardRetryTimer);clipboardRetries=0;
-            copyFeedback=false;copiedHit=-1;KillTimer(hwnd,CopyFeedbackTimer);SyncNoticeLayer();
+            copyFeedback=false;copiedHit=-1;KillTimer(hwnd,CopyFeedbackTimer);
         }
         DragAcceptFiles(hwnd,tools->stashEnabled?TRUE:FALSE);
         // While the tray is on, icons dragged out of the organizer are taken too.
@@ -3014,7 +2995,7 @@ struct IslandWindow::Impl {
                 if(feedback.phase==OrganizerDropFeedback::Phase::Leave){
                     fileDragOver=false;fileDragCount=0;Hover(false);if(hwnd&&!animating)Place();return;
                 }
-                if(!tools->stashEnabled||!feedback.supported||draggingFile||suppressed||window_layer::Suppressed(hwnd))return;
+                if(!tools->stashEnabled||!feedback.supported||draggingFile)return;
                 Hover(true);const bool changed=!fileDragOver;
                 fileDragOver=true;fileDragCount=static_cast<unsigned>(feedback.count);OpenFileTray();
                 if(changed)Animate();
@@ -3035,13 +3016,13 @@ struct IslandWindow::Impl {
     }
     void OpenFileTray() {
         if(!tools->stashEnabled)return;
-        if(copyFeedback){copyFeedback=false;KillTimer(hwnd,CopyFeedbackTimer);SyncNoticeLayer();}
+        if(copyFeedback){copyFeedback=false;KillTimer(hwnd,CopyFeedbackTimer);}
         if(notice&&notice->transient)ClearNotifications();
         if(!expanded)Expand(true);
         SetPage(IslandPage::Files);
     }
     bool StageFiles(const std::vector<std::wstring>& paths) {
-        if(!tools->stashEnabled||!hwnd||suppressed||window_layer::Suppressed(hwnd))return false;
+        if(!tools->stashEnabled||!hwnd)return false;
         bool accepted=false;
         arrivingFiles.clear();
         for(const auto& path:paths){
@@ -3069,14 +3050,14 @@ struct IslandWindow::Impl {
         copiedHit=-1;SyncFileIcons();NotifyTools();OpenFileTray();Activity();Animate();return true;
     }
     void ShowCopyFeedback(int hit=-1) {
-        if(!hwnd||suppressed||window_layer::Suppressed(hwnd))return;
+        if(!hwnd)return;
         if(expanded)copiedHit=hit;
         else {
             if(!display.autoPopupEnabled||notice)return;
-            copyFeedback=true;SyncNoticeLayer();
+            copyFeedback=true;
         }
         if(!SetTimer(hwnd,CopyFeedbackTimer,CopyFeedbackDurationMs,nullptr)){
-            copyFeedback=false;copiedHit=-1;SyncNoticeLayer();return;
+            copyFeedback=false;copiedHit=-1;return;
         }
         if(expanded)Activity(CopyFeedbackDurationMs,false);
         else AutomaticActivity(CopyFeedbackDurationMs,false);
@@ -3326,7 +3307,7 @@ struct IslandWindow::Impl {
     void SyncHoverExpansion() {
         if(!hwnd)return;
         KillTimer(hwnd,HoverTimer);
-        if(display.hoverExpand&&hovered&&!expanded&&!suppressed&&!menuOpen&&(!notice||!notice->transient))
+        if(display.hoverExpand&&hovered&&!expanded&&!menuOpen&&(!notice||!notice->transient))
             SetTimer(hwnd,HoverTimer,SnapIslandHoverDelay(display.hoverDelayMs),nullptr);
     }
     void Hover(bool inside) {
@@ -3356,14 +3337,7 @@ struct IslandWindow::Impl {
         if (!self) return DefWindowProcW(hwnd, message, w, l);
         if(message==desktop_level::Message()) {
             self->CheckForeground();
-            if(!self->suppressed&&!window_layer::Suppressed(hwnd)) {
-                self->Animate();
-                if(!self->AboveApplications()&&IsWindowVisible(hwnd))desktop_level::Place(hwnd,false);
-            }
             return 0;
-        }
-        if (!self->AboveApplications()) {
-            if (message == WM_WINDOWPOSCHANGING) desktop_level::Changing(l);
         }
         switch (message) {
         case WM_DROPFILES: {
@@ -3379,15 +3353,9 @@ struct IslandWindow::Impl {
         }
         case WM_CANCELMODE:
             self->CancelToolDrag();
-            if(window_layer::Suppressed(hwnd)) {
-                self->suppressed=true;
-                self->PresentNotice(false);
-                self->copyFeedback=false;self->copiedHit=-1;self->notice.reset();self->queued.clear();self->SyncNoticeLayer();
-                self->expanded=self->hoverExpanded=self->notificationDetail=false;self->WatchOutside(false);
-                self->DetachGlass();self->clock.Pause();self->animating=false;
-            }
             return 0;
         case ForegroundMessage: self->CheckForeground(); return 0;
+        case RestackMessage: self->restackPending=false;self->CheckForeground();return 0;
         case PerformanceMessage:
             if (!self->performanceTarget.load()) return 0;  // a late sample after shutdown
             self->performanceSample = self->performance.Latest();
@@ -3432,7 +3400,7 @@ struct IslandWindow::Impl {
             switch (w) {
             case CopyFeedbackTimer:
                 if(self->pressed==299&&GetCapture()==hwnd)return 0;
-                KillTimer(hwnd,CopyFeedbackTimer);self->copyFeedback=false;self->copiedHit=-1;self->SyncNoticeLayer();self->Animate();return 0;
+                KillTimer(hwnd,CopyFeedbackTimer);self->copyFeedback=false;self->copiedHit=-1;self->Animate();return 0;
             case ClipboardRetryTimer:
                 KillTimer(hwnd,ClipboardRetryTimer);self->CaptureClipboardText();return 0;
             case ToolMotionTimer:
@@ -3454,23 +3422,17 @@ struct IslandWindow::Impl {
                 else if(!self->expanded||!self->ToolPage())KillTimer(hwnd,ToolReorderTimer);
                 return 0;
             case TickTimer:
-                if (window_layer::balancedIdle) {
-                    self->SyncPerformance();
-                    if (self->act) self->act(dynamic_island::Action::Tick);
-                    return 0;
-                }
+                self->CheckForeground();
                 self->SyncPerformance();
                 self->compactData.Refresh();self->compactData.files=static_cast<unsigned>(self->tools->files.size());
                 self->TickClockFlip();
                 if(self->visible&&!self->animating)self->Place();
-                self->CheckForeground();
                 if (const auto now = Today(); now != self->today) {
                     self->today = now;
                     self->todoCacheValid = false;
                     self->calendarInfo.clear();
                     if (self->visible && !self->animating) self->Place();
                 }
-                // Other topmost windows may have covered the island.
                 if (self->act) self->act(dynamic_island::Action::Tick);
                 return 0;
             case AnimationTimer: self->Frame(); return 0;
@@ -3490,7 +3452,7 @@ struct IslandWindow::Impl {
                 return 0;
             case HoverTimer:
                 KillTimer(hwnd, HoverTimer);
-                if (self->display.hoverExpand&&self->hovered&&!self->suppressed&&!self->menuOpen&&
+                if (self->display.hoverExpand&&self->hovered&&!self->menuOpen&&
                     (!self->notice||!self->notice->transient)) self->Expand(true, true);
                 return 0;
             case EditHintTimer:
@@ -3503,7 +3465,7 @@ struct IslandWindow::Impl {
                     return 0;
                 }
                 KillTimer(hwnd,EditHintTimer);
-                if(self->hovered&&self->hoveredWidget&&self->editWidget&&self->expanded&&!self->suppressed&&
+                if(self->hovered&&self->hoveredWidget&&self->editWidget&&self->expanded&&
                    !self->menuOpen&&!self->notificationDetail&&self->page==IslandPage::Music&&self->Expansion()>=.9f){
                     self->editHintVisible=true;
                     self->editHintAnimating=true;
@@ -3617,14 +3579,13 @@ struct IslandWindow::Impl {
         case WM_DISPLAYCHANGE:
             self->InvalidateDisplayTiming();
             self->Place();
+            self->Restack();
             return 0;
         case WM_SETTINGCHANGE:
             self->InvalidateDisplayTiming();
             break;
         case WM_CLOSE: if (self->act) self->act(dynamic_island::Action::Close); return 0;
         case WM_NCDESTROY:
-            if (!self->display.topmost) desktop_level::Forget(hwnd);
-            RemovePropW(hwnd, lume::window_ids::DesktopWidgetProp);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             if (self->hwnd == hwnd) self->hwnd = nullptr;
             break;

@@ -223,7 +223,7 @@ test('expanded widgets and static styles preserve ordering, acknowledgements and
         await performance.press('Alt+ArrowRight');await page.evaluate(()=>window.expandedFixture.reply());
         assert.equal(await page.evaluate(()=>window.expandedFixture.style()),'progress');
         await page.locator('[data-island-preference="material"][data-value="frosted-glass"]').click();await page.evaluate(()=>window.expandedFixture.reply());
-        await page.locator('[data-tab="settings"]').click();assert.equal(await page.locator('#dynamicIsland-layer').count(),1);
+        await page.locator('[data-tab="settings"]').click();assert.equal(await page.locator('[data-island-layer]').count(),1);
         await page.locator('[data-tab="details"]').click();assert.equal(await page.locator('.settings-details').count(),1);
         await page.locator('[data-tab="notifications"]').click();assert.equal(await page.locator('[data-island-notifications]').count(),1);
         await page.waitForFunction(()=>[...document.querySelectorAll('.in-icon img')].every(image=>image.complete&&image.naturalWidth===256));

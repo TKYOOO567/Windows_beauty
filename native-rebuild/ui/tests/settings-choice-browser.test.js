@@ -68,10 +68,6 @@ function installChoiceFixture({defaults,language}) {
         if(command.action==='snapshot')queueMicrotask(()=>receive(settings));
         else {if(pendingSettings)throw Error('Concurrent application settings writes');pendingSettings=command;}
       } else if(command?.scope==='account'&&command.action==='snapshot')queueMicrotask(()=>receive(account));
-      else if(typeof command==='string'&&command.startsWith('v1|dynamicIsland|topmost|')) {
-        island={...island,topmost:command.endsWith('|true'),result:'applied',saved:true};
-        queueMicrotask(()=>receive(island));
-      }
     },
   }};
 }
@@ -277,13 +273,10 @@ test('shared settings choices: real Edge popups, native acknowledgements and key
             report.cases.push('language visible selection, exact native message, failed rollback, live busy close/reopen, localization');
 
             await page.evaluate(()=>choiceFixture.navigate('dynamicIsland'));await page.locator('[data-tab="settings"]').click();
-            const legacy=page.locator('#dynamicIsland-layer');await legacy.click();
-            const legacyPopup=page.locator('#dynamicIsland-layer-options');await legacyPopup.waitFor({state:'visible'});
-            await inspectPopup(page,legacyPopup,report,'existing-select-open');
-            await legacyPopup.locator('[data-select-value="above"]').click();
-            assert.equal(await page.evaluate(()=>choiceFixture.commands.filter(c=>c==='v1|dynamicIsland|topmost|true').length),1);
-            await legacy.click();await page.keyboard.press('Escape');assert.equal(await legacy.getAttribute('aria-expanded'),'false');
-            report.cases.push('existing custom select retains native command with neutral menu and matching desktop blue selection');
+            const layer=page.locator('[data-island-layer]');
+            assert.match(await layer.textContent(),targetLanguage==='en'?/Always on top/:/始终置顶/);
+            assert.equal(await layer.locator('button').count(),0);
+            report.cases.push('island displays the localized always-on-top policy as text');
             assert.deepEqual(report.errors,[]);assert.deepEqual(report.remote,[]);
             report.passed=true;
           } catch(error) {

@@ -178,8 +178,6 @@ void Scenario(IslandShape shape, bool animations) {
     inputs.Bind(reference);
     IslandDisplay display;
     display.autoHide = false;
-    display.hideFullscreen = false;
-    display.topmost = true;
     display.shape = shape;
     display.animationSpeed = IslandAnimationSpeed::Slow;
     display.bounce = IslandBounce::Normal;
