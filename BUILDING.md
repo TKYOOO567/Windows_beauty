@@ -82,6 +82,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\scripts\package-orig
   -IncludeWallpaperValidationRuntime -WallpaperValidationOnly -VerificationMode Quick -OutputDirectory <输出目录>
 ```
 
+### 在 GitHub Actions 签名与发布
+
+公开发布使用 Azure Artifact Signing 的 **Public Trust** 证书配置。签名密钥由服务在硬件中管理。需要一次性通过身份验证并配置 GitHub OIDC。Azure 对公开信任证书设有地区限制，个人开发者须位于美国或加拿大，组织按 Azure 的支持地区核对。 [Azure 开通条件](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) · [签名证书信任模型](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-trust-models)
+
+1. 在 Azure 创建 Artifact Signing 账户和 **Public Trust** 证书配置。在 Microsoft Entra 创建应用，向它授予该证书配置范围的 **Artifact Signing Certificate Profile Signer**。在应用的 **Certificates & secrets → Federated credentials** 添加联邦凭据。
+2. 发行者填写 `https://token.actions.githubusercontent.com`，受众填写 `api://AzureADTokenExchange`。当前仓库默认采用包含数字 ID 的主题格式，填写 `repo:TKYOOO567@190903274/Windows_beauty@1485578361:environment:release-signing`。仓库的 `release-signing` 环境默认仅允许从 `main` 运行签名。 [GitHub Azure OIDC 配置](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure) · [不可变主题格式](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
+3. 打开仓库的 **Settings → Secrets and variables → Actions → Variables**，填写下表的仓库变量。 [仓库 Actions 变量](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables)
+
+| 变量 | 填写内容 |
+|---|---|
+| `AZURE_CLIENT_ID` | Entra 应用的 Application (client) ID |
+| `AZURE_TENANT_ID` | Entra 的 Directory (tenant) ID |
+| `AZURE_SUBSCRIPTION_ID` | Artifact Signing 账户所在的订阅 ID |
+| `LUME_SIGNING_ENDPOINT` | Azure 账户所在区域的签名 URL，例如 `https://eus.codesigning.azure.net` |
+| `LUME_SIGNING_ACCOUNT` | Artifact Signing 账户名称 |
+| `LUME_SIGNING_PROFILE` | **Public Trust** 证书配置名称 |
+| `LUME_RELEASE_SIGNER_SUBJECT` | 证书的完整 Subject DN，按 Windows 读取到的顺序、大小写及标点填写 |
+| `LUME_RELEASE_SIGNER_PROFILE_EKU` | 可选。Azure 证书配置专用的 EKU OID |
+
+发布步骤使用 GitHub 自动生成的 `GITHUB_TOKEN`。它在托管作业结束后失效，最长 6 小时，每次运行自动更新。Azure OIDC 使用联邦凭据，仓库无需保存客户端密码、PFX 或签名私钥。Azure 自动轮换证书，签名使用 RFC 3161 时间戳。发布者身份验证需按 Azure 的有效期续期。 [GitHub 令牌生命周期](https://docs.github.com/en/actions/concepts/security/github_token) · [Azure 证书生命周期](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management)
+
+- 补发 `v1.1.11` 时，在 **Actions → Build and sign Windows x64 installer → Run workflow** 中选择 `main`，填写 `release_tag=v1.1.11`。成功后会将 `LUME-1.1.11.exe` 添加到现有的 Release。
+- 如需在推送 `v*` 标签时自动签名，先用仓库规则集限制发布标签的创建、更新和删除，仅授权可信的发布维护者，再将 `v*` 标签加入 `release-signing` 环境的部署规则。对首次推送的标签，工作流会生成附带签名安装包的 Release 草稿。安装器、卸载器和项目自身的可执行文件通过签名及安装验证后，发布步骤才可上传。同名附件内容不同时，流程会停止。 [仓库规则集](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)
+
 ## 5. 重新生成音乐特效包（可选）
 
 `native-rebuild/ui/music-visualizers/vendor/`、`ui/music-effects/reference/` 等目录里的 `.js`
