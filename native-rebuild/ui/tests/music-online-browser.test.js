@@ -965,9 +965,9 @@ test('生产 app：组件卡片和原生导航打开桌面设置，返回及标�
     window.harness={commands:[],receive:message=>listeners.forEach(listener=>listener({data:message}))};
     window.chrome={webview:{addEventListener:(_,listener)=>listeners.add(listener),
       removeEventListener:(_,listener)=>listeners.delete(listener),postMessage:message=>harness.commands.push(message)}};
-    window.desktopReply=enabled=>harness.receive({version:1,type:'music-desktop-state',enabled,running:enabled,
+    window.desktopReply=(enabled,appearance={})=>harness.receive({version:1,type:'music-desktop-state',enabled,running:enabled,
       stopped:!enabled,locked:false,material:'liquid-glass',width:320,height:152,loadStatus:'loaded',error:'',
-      smtc:{registered:false,status:'verification'},result:'applied',saved:true});
+      smtc:{registered:false,status:'verification'},result:'applied',saved:true,...appearance});
     window.musicCounts=()=>Object.fromEntries(['open','close'].map(action=>[action,
       harness.commands.filter(command=>command?.scope==='music'&&command.action===action).length]));
   });
@@ -987,8 +987,22 @@ test('生产 app：组件卡片和原生导航打开桌面设置，返回及标�
     {version:1,scope:'music-desktop',action:'setEnabled',value:true});
   await page.evaluate(()=>desktopReply(true));
   assert.equal(await page.locator('[data-music-action="desktop-enabled"]').getAttribute('aria-checked'),'true');
+  const material=page.locator('[data-music-desktop-material]');
+  const color=page.locator('[data-component-text-color="musicDesktop"]');
+  await page.getByRole('combobox',{name:'材质设置'}).click();
+  await page.getByRole('option',{name:'高斯模糊玻璃'}).click();
+  assert.equal(await page.evaluate(()=>harness.commands.at(-1)),'v1|musicDesktop|material|gaussian-glass');
+  await color.fill('#2040a0');
+  assert.deepEqual(await page.evaluate(()=>harness.commands.at(-1)),
+    {version:1,scope:'component-text',action:'set',target:'musicDesktop',color:0x2040a0});
+  await page.evaluate(()=>desktopReply(true,{material:'gaussian-glass',textColor:'#2040a0'}));
+  assert.equal(await material.inputValue(),'gaussian-glass');
+  assert.equal(await color.inputValue(),'#2040a0');
+  await page.locator('[data-action="musicDesktop-textColorReset"]').click();
+  assert.deepEqual(await page.evaluate(()=>harness.commands.at(-1)),
+    {version:1,scope:'component-text',action:'set',target:'musicDesktop',color:-1});
   await page.locator('[data-tab="details"]').click();
-  await page.locator('[data-music-root] [data-action="back"] img').click();
+  await page.locator('[data-music-root] [data-action="back"]').click();
   await page.locator('.widget-catalog [data-open="music"]').waitFor();
   assert.equal(await page.locator('[data-music-root]').count(),0);
   assert.deepEqual(await page.evaluate(()=>musicCounts()),{open:before.open+1,close:before.close+1});

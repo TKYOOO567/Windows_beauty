@@ -41,11 +41,13 @@ const validSummary = (note) =>
 export function validNotesMessage(m) {
   if (m?.type === "notes-state")
     return exact(m, ["version", "type", "enabled", "running", "windowOpen", "locked", "material", "loadStatus", "error",
-      "pinnedId", "notes", "result", "savedId", "saved", ...(own(m, "desktopIds") ? ["desktopIds"] : [])]) &&
+      "pinnedId", "notes", "result", "savedId", "saved", ...(own(m, "desktopIds") ? ["desktopIds"] : []),
+      ...(own(m, "textColor") ? ["textColor"] : [])]) &&
       (!own(m, "desktopIds") || (Array.isArray(m.desktopIds) && m.desktopIds.length <= MAX_NOTES &&
         new Set(m.desktopIds).size === m.desktopIds.length && m.desktopIds.every(id => idPattern.test(id)))) &&
       ["enabled", "running", "windowOpen", "locked", "saved"].every((key) => typeof m[key] === "boolean") &&
-      ["liquid-glass", "frosted-glass"].includes(m.material) &&
+      ["liquid-glass", "frosted-glass", "gaussian-glass"].includes(m.material) &&
+      (!own(m, "textColor") || (typeof m.textColor === "string" && /^(?:#[0-9a-f]{6})?$/i.test(m.textColor))) &&
       ["not-restored", "fresh", "loaded", "failed"].includes(m.loadStatus) &&
       ["", "load", "save", "runtime", "limit", "invalid", "not-found", "conflict"].includes(m.error) &&
       (m.pinnedId === "" || idPattern.test(m.pinnedId)) && (m.savedId === "" || idPattern.test(m.savedId)) &&

@@ -772,7 +772,9 @@ function wallpaperAction(button) {
 function request(scope, key, ...values) {
   if ((scope === 'clock' ? state.status : state[`${scope}Status`]) === 'saving') return;
   if (['taskbar','minimize','radial','dock','dynamicIsland'].includes(scope) && state[`${scope}Status`]==='loading') return;
-  if (bridge.send(scope, key, ...values))
+  const sent=key==="textColorValue"?bridge.componentText(scope,values[0]):bridge.send(scope,key,...values);
+  if(scope==="musicDesktop"){if(!sent)showNotice(t("桌面宿主未连接","Desktop host disconnected"));return;}
+  if (sent)
     dispatch({ type: "request", scope, key, value:values[0] });
   else dispatch({ type: "unavailable", scope });
 }
@@ -780,7 +782,10 @@ content.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button || button.disabled || button.getAttribute('aria-disabled')==='true') return;
   notices.dismiss();
-  if (button.closest("[data-music-root]")) return;
+  if (button.closest("[data-music-root]")) {
+    if(button.dataset.action==="musicDesktop-textColorReset")componentCommands.action(button.dataset.action);
+    return;
+  }
   if (button.dataset.wallpaperSelectTrigger) {
     const selectRoot=button.closest("[data-wallpaper-select]");
     const menu=selectRoot?.querySelector(".wallpaper-select-menu");
@@ -956,6 +961,9 @@ content.addEventListener("submit", (event) => {
   else if (query) dispatch({ type: "navigate", view: "search", query });
 });
 content.addEventListener("change", (event) => {
+  if(event.target.matches("[data-music-desktop-material]")){
+    request("musicDesktop","material",event.target.value);return;
+  }
   if(event.target.id==='dock-edge'){
     const edge=event.target.value;
     if(event.target.disabled||!['top','bottom','left','right'].includes(edge)){syncDockControls(content,state);return;}

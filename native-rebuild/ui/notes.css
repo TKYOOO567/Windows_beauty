@@ -257,6 +257,11 @@
   .NotesModes button { padding: 0 9px; }
 }
 /* Desktop notes use the same host and editor at component size. */
+.NotesRoot[data-compact="true"][data-custom-text-color] {
+  --notes-ink: var(--notes-custom-ink);
+  --notes-muted: color-mix(in srgb, var(--notes-ink) 60%, transparent);
+  --notes-soft: color-mix(in srgb, var(--notes-ink) 80%, transparent);
+}
 :root[data-notes-material="ready"] .NotesRoot[data-compact="true"] { --notes-paper: transparent; }
 .NotesRoot[data-compact="true"] .NotesSidebar,
 .NotesRoot[data-compact="true"] .NotesToolbar,

@@ -4,6 +4,8 @@ import {musicPlayerPanel} from './music-player-panel.js';
 import {musicProviderButtons,MUSIC_PROVIDERS} from './music-provider-account.js';
 import {musicOnlineError,musicTrackLiked,canLikeMusicTrack} from './music-online.js';
 import {settingsFrame} from './settings-frame.js';
+import {gaussianGlassOption,textColorSetting} from './component-appearance.js';
+import {t} from './localization.js';
 
 const icon = name => MUSIC_ICONS[name] || MUSIC_ICONS.queue;
 const text = value => typeof value === 'string' ? value : '';
@@ -354,9 +356,17 @@ function panel(state, view, preferences, background, library) {
 export function musicDesktopPage(controls={pending:true},tab='settings') {
   const status=controls.error?'桌面音乐组件操作失败，请重试':
     controls.pending?'':controls.enabled&&!controls.running?'桌面音乐组件未运行':'';
+  const label=t('材质设置','Material');
+  const materialOptions=[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption()];
+  const material=controls.material||'liquid-glass';
   const body=`<div class="setting-row"><label for="music-desktop-enabled">启用组件</label>
     <button id="music-desktop-enabled" type="button" role="switch" aria-label="音乐" aria-checked="${!!controls.enabled}"
-      class="switch${controls.enabled?' checked':''}" data-music-action="desktop-enabled" ${controls.pending?'disabled':''}><span></span></button></div>`;
+      class="switch${controls.enabled?' checked':''}" data-music-action="desktop-enabled" ${controls.pending?'disabled':''}><span></span></button></div>
+    <div class="setting-row"><label for="music-desktop-material">${label}</label>
+      <select id="music-desktop-material" aria-label="${label}" data-music-desktop-material ${controls.pending?'disabled':''}>
+        ${materialOptions.map(([value,name])=>`<option value="${value}" ${value===material?'selected':''}>${name}</option>`).join('')}
+      </select>
+    </div>${textColorSetting('musicDesktop',controls.textColor,controls.pending)}`;
   return `<section class="MusicDesktopSettings" data-music-root data-screen="desktop">${settingsFrame({
     title:'音乐',description:'在桌面显示 Lume 音乐的歌曲和进度，并控制播放、暂停与切歌。',
     tab,body:tab==='settings'?body:'<div class="settings-details"><h3>音乐</h3><p>桌面音乐组件</p></div>',

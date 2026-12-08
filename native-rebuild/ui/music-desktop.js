@@ -1,14 +1,20 @@
+import {gaussianGlass,isTextColor} from './component-appearance.js';
+
 const exact=(value,keys)=>value && typeof value==='object' && !Array.isArray(value) &&
   Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+const stateKeys=['version','type','enabled','running','stopped','locked','material','width','height',
+  'loadStatus','error','smtc','result','saved'];
 export function validMusicDesktopCommand(action,fields) {
   return action==='snapshot'&&exact(fields,[]) ||
     action==='setEnabled'&&exact(fields,['value'])&&typeof fields.value==='boolean';
 }
 export function validMusicDesktopMessage(message) {
-  return exact(message,['version','type','enabled','running','stopped','locked','material','width','height',
-    'loadStatus','error','smtc','result','saved'])&&message.version===1&&message.type==='music-desktop-state'&&
+  const hasTextColor=message&&Object.hasOwn(message,'textColor');
+  return exact(message,hasTextColor?[...stateKeys,'textColor']:stateKeys)&&
+    (!hasTextColor||message.textColor===''||isTextColor(message.textColor))&&
+    message.version===1&&message.type==='music-desktop-state'&&
     ['enabled','running','stopped','locked','saved'].every(key=>typeof message[key]==='boolean')&&
-    ['liquid-glass','frosted-glass'].includes(message.material)&&
+    ['liquid-glass','frosted-glass',gaussianGlass].includes(message.material)&&
     Number.isInteger(message.width)&&message.width>=320&&message.width<=720&&
     Number.isInteger(message.height)&&message.height>=152&&message.height<=720&&
     ['not-restored','fresh','loaded','recovered','failed'].includes(message.loadStatus)&&

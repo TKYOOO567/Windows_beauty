@@ -21,12 +21,13 @@ import {validDockState,validDockSummonMode,validDockSummonShortcut} from './dock
 import {validIslandState,validIslandPreview} from './dynamic-island.js';
 import {validIslandNotificationCommand,validIslandNotificationState} from './island-notifications-protocol.js';
 import {validExpandedLayout} from './expanded-widgets.js';
+import {componentTextScopes,gaussianGlass,validOptionalTextColor} from './component-appearance.js';
 // "sevenSegment" and "pixel" are retired: the host shows "simple" for them.
 const styles = ["welfare", "mond", "insideDream", "simple", "largeDate", "analogClassic", "digitalCard", "analogMinimal", "analogSquare", "cityCard"];
 const themes = ["spacious", "split", "todo", "island", "tile", "grid", "countdown", "remaining"];
-const materials = ["liquid-glass", "frosted-glass", "none"];
+const materials = ["liquid-glass", "frosted-glass", gaussianGlass, "none"];
 // The time widget can also sit bare on the desktop.
-const clockMaterials = ["none", ...materials];
+const clockMaterials = materials;
 // The calendar also has an opaque "solid" panel.
 const calendarMaterials = [...materials, "solid"];
 const cities = ["auto","beijing","shanghai","guangzhou","shenzhen","hangzhou","chengdu","wuhan","nanjing"];
@@ -140,7 +141,7 @@ function validWallpaperCommand(action, fields) {
 const color = value => typeof value === "string" && /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/.test(value);
 const widgetKeys=["version","type","enabled","running","locked","material","materialStatus","loadStatus","error","width","height","result","saved"];
 function validWidgetState(m,minHeight,minWidth=320,errors=["","runtime","save","rollback","layer"],maxWidth=720,maxHeight=720) {
-  return ["enabled","running","locked","saved"].every(key=>typeof m[key]==="boolean") &&
+  return validOptionalTextColor(m.textColor) && ["enabled","running","locked","saved"].every(key=>typeof m[key]==="boolean") &&
     (materials.includes(m.material)||(m.type==="todayTodo-state"&&m.material==="solid")) &&
     ["native-ready","native-starting","transparent-fallback","inactive"].includes(m.materialStatus) &&
     ["loaded","fresh","recovered","failed"].includes(m.loadStatus) &&
@@ -457,7 +458,7 @@ export function validHostMessage(m) {
   }
   if (m.type === "organizer-state") {
     const required=[...widgetKeys,"title","count","mode","layout","collections"];
-    const optional=["iconScale","iconSpacing","showNames","instance","instances","collectNew","selectedCollectionId"];
+    const optional=["iconScale","iconSpacing","showNames","instance","instances","collectNew","selectedCollectionId","textColor"];
     if(!exactKeys(m,required,Object.keys(m).filter(key=>optional.includes(key))) ||
       ((m.instance !== undefined || m.instances !== undefined) && !validInstances(m,organizerMaxCollections)) ||
       (Object.hasOwn(m,"collectNew")&&typeof m.collectNew!=="boolean") ||
@@ -487,7 +488,7 @@ export function validHostMessage(m) {
     const required=[...widgetKeys,"city","loading","weatherError","cacheWriteFailed","hasWeather","systemLocation","instance","instances"];
     if(!validInstances(m))return false;
     const data=["source","fetchedAt","sourceUpdatedAt","validAt","remainingDay"];
-    if(!exactKeys(m,required,["style",...(m.hasWeather?data:[])]))return false;
+    if(!exactKeys(m,required,["style","textColor",...(m.hasWeather?data:[])]))return false;
     if(m.style!==undefined&&!["1","2","3","4"].includes(m.style))return false;
     return validWidgetState(m,152) && cities.includes(m.city) &&
       ["loading","cacheWriteFailed","hasWeather"].every(key=>typeof m[key]==="boolean") &&
@@ -499,7 +500,7 @@ export function validHostMessage(m) {
   }
   if (m.type === "pomodoro-state") {
     // A strip or a square; the timer's own settings and what it is doing now.
-    return exactKeys(m,[...widgetKeys,"style","color","focus","shortBreak","longBreak","rounds","autoStart","sound","phase","timing","round","completed","remaining","instance","instances"]) &&
+    return exactKeys(m,[...widgetKeys,"style","color","focus","shortBreak","longBreak","rounds","autoStart","sound","phase","timing","round","completed","remaining","instance","instances"],["textColor"]) &&
       validInstances(m) && validWidgetState(m,152,152) && styleIn(m.style,pomodoroStyleCount) && hexColor(m.color) &&
       integerIn(m.focus,1,120) && integerIn(m.shortBreak,1,60) && integerIn(m.longBreak,1,60) && integerIn(m.rounds,2,8) &&
       typeof m.autoStart==="boolean" && typeof m.sound==="boolean" && typeof m.timing==="boolean" &&
@@ -507,13 +508,13 @@ export function validHostMessage(m) {
   }
   if (m.type === "moments-state") {
     // The files are named, never given by path: the page only lists them.
-    return exactKeys(m,[...widgetKeys,"style","interval","shuffle","items","instance","instances"]) &&
+    return exactKeys(m,[...widgetKeys,"style","interval","shuffle","items","instance","instances"],["textColor"]) &&
       validInstances(m) && validWidgetState(m,152,152) && ["1","2"].includes(m.style) && integerIn(m.interval,3,600) &&
       typeof m.shuffle==="boolean" && Array.isArray(m.items) && m.items.length<=60 &&
       m.items.every(item=>exactKeys(item,["name","video"]) && typeof item.name==="string" && item.name.length<=260 && typeof item.video==="boolean");
   }
   if (m.type === "countdown-state") {
-    return exactKeys(m,[...widgetKeys,"style","color","accent","preset","title","date","yearly","mode","days","set","instance","instances"]) &&
+    return exactKeys(m,[...widgetKeys,"style","color","accent","preset","title","date","yearly","mode","days","set","instance","instances"],["textColor"]) &&
       validInstances(m) && validWidgetState(m,152,152) && styleIn(m.style,countdownStyleCount) && hexColor(m.color) && hexColor(m.accent) &&
       countdownPresets.includes(m.preset) && typeof m.title==="string" && m.title.length<=200 && integerIn(m.date,0,2932896) &&
       typeof m.yearly==="boolean" && ["down","up"].includes(m.mode) && Number.isSafeInteger(m.days) && typeof m.set==="boolean";
@@ -523,16 +524,15 @@ export function validHostMessage(m) {
     // to-do list its panel colour: both are set from their settings pages.
     const extra=m.type==="performance-state"?["style","color","instance","instances"]:m.type==="todayTodo-state"?["color"]:["instance","instances"];
     if(extra.includes("instances")&&!validInstances(m))return false;
-    return exactKeys(m,[...widgetKeys,...extra]) && validWidgetState(m,152,m.type==="todayTodo-state"?220:m.type==="performance-state"?152:320) &&
+    return exactKeys(m,[...widgetKeys,...extra],["textColor"]) && validWidgetState(m,152,m.type==="todayTodo-state"?220:m.type==="performance-state"?152:320) &&
       (!extra.includes("style") || ["1","2","3"].includes(m.style)) && (!extra.includes("color") || hexColor(m.color));
   }
   if (m.type === "spectrum-state") {
-    // A bare widget over the wallpaper: no material, wide and short bounds.
-    const window={...m,material:"liquid-glass"};
+    // The spectrum supports wide, short bounds and an optional Gaussian backdrop.
     const bar=value=>exactKeys(value,["barWidth","barGap"]) && integerIn(value.barWidth,2,24) && integerIn(value.barGap,0,12);
-    return exactKeys(m,[...widgetKeys,"style","scale","pulse","blocks","waves","color","instance","instances"]) && validInstances(m) && hexColor(m.color) && m.material==="none" &&
+    return exactKeys(m,[...widgetKeys,"style","scale","pulse","blocks","waves","color","instance","instances"]) && validInstances(m) && hexColor(m.color) && ["none",gaussianGlass].includes(m.material) &&
       ["pulse","blocks","waves"].includes(m.style) && integerIn(m.scale,50,300) && bar(m.pulse) && bar(m.blocks) && bar(m.waves) &&
-      validWidgetState(window,60,200,undefined,2640,600);
+      validWidgetState(m,60,200,undefined,2640,600);
   }
   if (m.type === "calendar-settings") return validCalendarMessage(m);
   if (m.type === "reminder-status") return exactKeys(m,["version","type","available"]) && typeof m.available === "boolean";
@@ -563,6 +563,9 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
     }
   };
   return {
+    componentText(target,color) {
+      return postScoped("component-text","set",{target,color},()=>componentTextScopes.includes(target)&&integerIn(color,-1,0xffffff));
+    },
     account(action, fields = {}) {
       return postScoped("account", action, fields, validAccountCommand);
     },
@@ -705,7 +708,7 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
             (action==='countdownStyle' && ['standard','violet'].includes(value)) ||
             (action==='animationSpeed' && ['slow','normal','fast'].includes(value)) ||
             (action==='bounce' && ['subtle','normal','bouncy'].includes(value)) ||
-            (action==='material' && ['none','liquid-glass','frosted-glass'].includes(value)))))) ||
+            (action==='material' && materials.includes(value)))))) ||
         (kind === "ready" && parts.length === 1) ||
         (kind === 'radial' && ((parts.length===2 && action==='reset') ||
           (parts.length===3 && ((['enabled','capture'].includes(action) && typeof value==='boolean') ||
@@ -728,6 +731,7 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
             (action==='bottomOffset' && integerIn(value,0,160)) ||
             (action==='iconSpacing' && integerIn(value,4,24)) ||
             (action==='material' && [...materials,'none'].includes(value)))))) ||
+        (kind === 'musicDesktop' && action === 'material' && parts.length === 3 && ['liquid-glass','frosted-glass',gaussianGlass].includes(value)) ||
         (kind === 'taskbar' && ((parts.length===2 && action==='reset') ||
           (parts.length===3 && ((['enabled','transparent','autoHide'].includes(action) && typeof value==='boolean') ||
             (action==='hideBehavior' && ['auto-hide','fully-hidden'].includes(value)))))) ||
@@ -762,6 +766,7 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
         (kind === "clock" && action === "scale" && parts.length === 3 && integerIn(value,50,300)) ||
         (kind === "spectrum" && ((parts.length===2 && action==="reset") ||
           (parts.length===3 && ((action==="enabled" && typeof value==="boolean") ||
+            (action==="material" && ["none",gaussianGlass].includes(value)) ||
             (action==="style" && ["pulse","blocks","waves"].includes(value)) || (action==="size" && integerIn(value,50,300)))) ||
           (parts.length===4 && ["pulse","blocks","waves"].includes(action) && ((value==="barWidth" && integerIn(parts[3],2,24)) ||
             (value==="barGap" && integerIn(parts[3],0,12)))))) ||

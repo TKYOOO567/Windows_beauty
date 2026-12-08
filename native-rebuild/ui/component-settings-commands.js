@@ -1,4 +1,5 @@
 import {t} from './localization.js';
+import {componentTextScopes,isTextColor} from './component-appearance.js';
 
 const selects={
   'clock-style':['clock','style'],'clock-material':['clock','material'],
@@ -7,7 +8,7 @@ const selects={
   'pomodoro-material':['pomodoro','material'],'pomodoro-style':['pomodoro','style'],
   'countdown-material':['countdown','material'],'countdown-style':['countdown','style'],
   'countdown-preset':['countdown','preset'],'countdown-mode':['countdown','mode'],
-  'moments-material':['moments','material'],'moments-style':['moments','style'],'spectrum-style':['spectrum','style'],
+  'moments-material':['moments','material'],'moments-style':['moments','style'],'spectrum-style':['spectrum','style'],'spectrum-material':['spectrum','material'],
   'todayTodo-material':['todayTodo','material'],'almanac-material':['almanac','material'],
   'weather-material':['weather','material'],'weather-style':['weather','style'],
   'organizer-material':['organizer','material'],'minimize-engine':['minimize','engine'],
@@ -60,6 +61,8 @@ export function createComponentSettingsCommands({getState,request,send,showNotic
     },
     action(action) {
       const state=getState();
+      const resetText=componentTextScopes.find(scope=>action===scope+'-textColorReset');
+      if(resetText){request(resetText,'textColorValue',-1);return true;}
       if(Object.hasOwn(toggles,action)){
         const [scope,key,property]=toggles[action];request(scope,key,!state[scope][property]);return true;
       }
@@ -116,6 +119,11 @@ export function createComponentSettingsCommands({getState,request,send,showNotic
       return true;
     },
     change(target) {
+      if(target.matches('[data-component-text-color]')){
+        const scope=target.dataset.componentTextColor;
+        if(componentTextScopes.includes(scope)&&isTextColor(target.value))request(scope,'textColorValue',parseInt(target.value.slice(1),16));
+        return true;
+      }
       if(target.matches('[data-setting-slider],[data-setting-number]'))return true;
       if(target.matches('[data-countdown-date]')){
         const days=countdownDays(target.value);

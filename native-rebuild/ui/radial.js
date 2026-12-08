@@ -1,9 +1,10 @@
 import {escapeHTML as h} from './dom.js';
+import {gaussianGlassOption,textColorSetting,syncTextColorSetting,validOptionalTextColor} from './component-appearance.js';
 import {settingsFrame,settingsSelect,syncSettingsSelect,syncSettingsControlBusy,settingsReset} from './settings-frame.js';
 import {glassSettingsSection} from './glass-settings.js';
 import {t} from './localization.js';
 
-const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['none',t('无材质','No material')]];
+const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption(),['none',t('无材质','No material')]];
 const busy=state=>['loading','saving'].includes(state.radialStatus);
 const screenshotSlot=6;
 
@@ -20,10 +21,10 @@ export function validRadialState(message) {
   const keys=['version','type','enabled','running','visible','material','shortcutCode',
     'materialStatus','loadStatus','error','result','saved'];
   return !!message&&typeof message==='object'&&!Array.isArray(message)&&
-    keys.every(key=>Object.hasOwn(message,key))&&Object.keys(message).every(key=>keys.includes(key))&&
+    keys.every(key=>Object.hasOwn(message,key))&&Object.keys(message).every(key=>keys.includes(key)||key==="textColor")&&validOptionalTextColor(message.textColor)&&
     message.version===1&&message.type==='radial-state'&&
     ['enabled','running','visible','saved'].every(key=>typeof message[key]==='boolean')&&
-    ['liquid-glass','frosted-glass','none'].includes(message.material)&&validRadialShortcut(message.shortcutCode)&&
+    ['liquid-glass','frosted-glass','gaussian-glass','none'].includes(message.material)&&validRadialShortcut(message.shortcutCode)&&
     ['inactive','native-ready','native-starting','transparent-fallback'].includes(message.materialStatus)&&
     ['fresh','loaded','recovered','failed'].includes(message.loadStatus)&&
     ['','runtime','save','rollback'].includes(message.error)&&['snapshot','applied'].includes(message.result)&&
@@ -108,6 +109,7 @@ export function radialPage(state,tab='settings') {
   const body=tab==='settings'?`<div class="setting-row"><label>${t('菜单项目','Menu slots')}</label><ol class="radial-slots" aria-label="${t('轮盘菜单项目','Radial menu slots')}">${slots}</ol></div>`+
     `<div class="setting-row"><label for="radial-material">${t('材质设置','Material')}</label>${settingsSelect('radial-material',t('材质设置','Material'),state.radial.material,materials(),disabled)}</div>`+
     `<div class="setting-row"><label for="radial-shortcut">${t('快捷键','Shortcut')}</label><button type="button" id="radial-shortcut" class="radial-shortcut" data-radial-shortcut title="${h(recordLabel)}" aria-label="${h(recordLabel)}" aria-pressed="false" aria-disabled="${disabled}" ${disabled?'disabled':''}>${h(shortcutLabel(state.radial.shortcutCode))}</button><span class="radial-recorder-status" role="status" data-radial-recorder-status hidden></span></div>`+
+    textColorSetting('radial',state.radial.textColor,disabled)+
     glassSettingsSection('radial')+
     `${settingsReset('radial-reset',disabled)}`:
     `<div class="settings-details"><h3>${t('功能说明','About this menu')}</h3><p>${description}</p></div>`;
@@ -123,6 +125,7 @@ export function syncRadialControls(root,state) {
     button.title=t('轮盘菜单','Radial menu');
   });
   syncSettingsSelect(root,'radial-material',state.radial.material,materials(),disabled,true);
+  syncTextColorSetting(root,'radial',state.radial.textColor,disabled);
   const material=root.querySelector('#radial-material');
   if(material)material.title=t('材质设置','Material');
   const recorder=root.querySelector('[data-radial-shortcut]');

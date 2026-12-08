@@ -479,3 +479,22 @@ details[open] > summary.settings-group__head::after { transform: rotate(45deg); 
   color: inherit;
 }
 .organizer-title-row > [hidden] { display: none; }
+
+.component-text-color input[type="color"] {
+  width: 48px;
+  height: 34px;
+  padding: 3px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+}
+.component-text-color input:focus-visible,
+.component-text-color__reset:focus-visible { outline: 2px solid var(--beauty-accent, currentColor); outline-offset: 2px; }
+.component-text-color__reset {
+  padding: 6px 10px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+}
+.component-text-color__reset:disabled { opacity: .5; }

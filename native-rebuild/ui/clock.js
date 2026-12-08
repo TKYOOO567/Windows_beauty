@@ -1,10 +1,11 @@
 import {settingsFrame, settingsSelect, syncSettingsControlBusy, syncSettingsSelect,settingsReset,settingsColor,syncSettingsColor,settingsGroup} from "./settings-frame.js";
+import {gaussianGlassOption} from './component-appearance.js';
 import {settingsRange,syncSettingsRange} from "./settings-range.js";
 import { t } from "./localization.js";
 import {glassSettingsSection} from "./glass-settings.js";
 const styles=()=>[["welfare",t("样式一","Style 1")],["mond",t("样式二","Style 2")],["insideDream",t("样式三","Style 3")],["simple",t("样式四","Style 4")],["largeDate",t("样式五","Style 5")],["analogClassic",t("时钟·经典","Clock · Classic")],["digitalCard",t("时钟·数字","Clock · Digital")],["analogMinimal",t("时钟·简约","Clock · Minimal")],["analogSquare",t("时钟·方形","Clock · Square")],["cityCard",t("时钟·城市","Clock · City")]];
 const cards=["analogClassic","digitalCard","analogMinimal","analogSquare","cityCard"];
-const materials=()=>[["none",t("无材质","No material")],["liquid-glass",t("液态玻璃","Liquid glass")],["frosted-glass",t("磨砂玻璃","Frosted glass")]];
+const materials=()=>[["none",t("无材质","No material")],["liquid-glass",t("液态玻璃","Liquid glass")],["frosted-glass",t("磨砂玻璃","Frosted glass")],gaussianGlassOption()];
 const materialRow=state=>`<div class="setting-row"><label for="clock-material">${t("材质设置","Material")}</label>${settingsSelect("clock-material",t("材质设置","Material"),state.clock.material??"none",materials(),state.status==="saving")}</div>`;
 const clockColor=clock=>"#"+(clock.color??0xffffff).toString(16).padStart(6,"0");
 const positionText=clock=>`X ${clock.x??0} · Y ${clock.y??0}`;

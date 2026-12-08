@@ -67,5 +67,14 @@ webview?.addEventListener("message", (event) => {
     document.documentElement.dataset.notesMaterial = message.status === "ready" ? "ready" : "fallback";
     return;
   }
+  if (stickyId && message?.version === 1 && message.type === "notes-appearance" &&
+      Object.keys(message).length === 3 && Number.isInteger(message.textColor) &&
+      message.textColor >= -1 && message.textColor <= 0xffffff) {
+    const custom = message.textColor !== -1;
+    root.toggleAttribute("data-custom-text-color", custom);
+    if (custom) root.style.setProperty("--notes-custom-ink", `#${message.textColor.toString(16).padStart(6, "0")}`);
+    else root.style.removeProperty("--notes-custom-ink");
+    return;
+  }
   if (message?.version === 1 && validNotesMessage(message)) page.receive(message);
 });

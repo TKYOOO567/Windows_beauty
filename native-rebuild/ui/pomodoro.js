@@ -1,10 +1,11 @@
 import {escapeHTML as h,toggle} from './dom.js';
+import {gaussianGlassOption,textColorSetting,syncTextColorSetting} from './component-appearance.js';
 import {settingsFrame,settingsSelect,syncSettingsSelect,settingsReset,settingsColor,syncSettingsColor,settingsGroup} from './settings-frame.js';
 import {settingsRange,syncSettingsRange} from './settings-range.js';
 import {glassSettingsSection} from './glass-settings.js';
 import {t} from './localization.js';
 
-const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['none',t('无材质','No material')]];
+const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption(),['none',t('无材质','No material')]];
 // 样式一 is a 400×190 strip by default, 样式二 a 190×190 square by default.
 export const pomodoroStyles=()=>[['1',t('样式一','Style 1')],['2',t('样式二','Style 2')]];
 const ranges=[['focus',()=>t('专注时长','Focus'),1,120,()=>t(' 分钟',' min')],['shortBreak',()=>t('短休息','Short break'),1,60,()=>t(' 分钟',' min')],
@@ -57,6 +58,7 @@ export function pomodoroPage(state,tab='settings'){
       settingsColor('pomodoro-color',t('组件颜色','Component color'),p.color,disabled)+
       `<div class="setting-row"><label for="pomodoro-material">${t('材质设置','Material')}</label>${settingsSelect('pomodoro-material',t('材质设置','Material'),p.material,materials(),disabled)}</div>`,
       t('外观','Appearance'))+
+    textColorSetting('pomodoro',state.pomodoro.textColor,disabled)+
     glassSettingsSection('pomodoro')+
     settingsReset('pomodoro-reset',disabled):
     `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3><p>${h(description)}</p>
@@ -84,6 +86,7 @@ export function syncPomodoroControls(root,state){
   for(const [key,,min,max,unit] of ranges)syncSettingsRange(root,`pomodoro-${key}`,p[key],min,max,unit(),disabled);
   syncSettingsSelect(root,'pomodoro-style',p.style||'1',pomodoroStyles(),disabled);
   syncSettingsSelect(root,'pomodoro-material',p.material,materials(),disabled);
+  syncTextColorSetting(root,'pomodoro',state.pomodoro.textColor,disabled);
   syncSettingsColor(root,'pomodoro-color',p.color,disabled);
   const reset=root.querySelector('[data-action="pomodoro-reset"]');if(reset)reset.disabled=disabled;
   const status=root.querySelector('[data-settings-scope="pomodoro"] .status');

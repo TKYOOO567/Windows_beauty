@@ -1,4 +1,5 @@
 import {escapeHTML as h,toggle} from './dom.js';
+import {gaussianGlassOption} from './component-appearance.js';
 import {settingsFrame,settingsGroup,syncSettingsControlBusy,settingsReset} from './settings-frame.js';
 import {glassSettingsSection} from './glass-settings.js';
 import {t} from './localization.js';
@@ -8,7 +9,7 @@ import {shortcutFromEvent,shortcutLabel,validRadialShortcut} from './radial.js';
 // The control center at the Dock's right end (protocol key "systemTray"), paired with dock::SystemTrayAvailable.
 const systemTrayAvailable=true;
 
-const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['none',t('无材质','No material')]];
+const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption(),['none',t('无材质','No material')]];
 export const dockAnimationDurationDefault=400;
 export const dockReflectionDefaults={reflectionRatio:50,reflectionTransparency:50};
 export const dockSummonShortcutDefault=2093;
@@ -62,7 +63,7 @@ export function validDockState(message) {
     (!Object.hasOwn(message,'launchpadEnabled')||typeof message.launchpadEnabled==='boolean')&&
     (!Object.hasOwn(message,'showStartMenu')||typeof message.showStartMenu==='boolean')&&
     (!Object.hasOwn(message,'edge')||['top','bottom','left','right'].includes(message.edge))&&
-    ['liquid-glass','frosted-glass','none'].includes(message.material)&&inRange(message.iconScale,50,120)&&
+    ['liquid-glass','frosted-glass','gaussian-glass','none'].includes(message.material)&&inRange(message.iconScale,50,120)&&
     (message.launchpadScale===undefined||inRange(message.launchpadScale,60,140))&&
     (message.launchpadIconScale===undefined||inRange(message.launchpadIconScale,50,120))&&
     (message.launchpadMaximized===undefined||typeof message.launchpadMaximized==='boolean')&&

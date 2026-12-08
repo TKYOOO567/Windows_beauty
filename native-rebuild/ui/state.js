@@ -244,8 +244,8 @@ export function reduce(state, event) {
       if(m.type==="radial-state") {
         const failed=!!m.error||m.loadStatus==="failed";
         const pending=state.radialStatus==="saving"&&m.result==="snapshot"&&!failed;
-        const {enabled,running,visible,material,shortcutCode}=m;
-        return {...state,radial:{enabled,running,visible,material,shortcutCode},
+        const {enabled,running,visible,material,shortcutCode,textColor}=m;
+        return {...state,radial:{enabled,running,visible,material,shortcutCode,textColor},
           radialError:m.error,radialLoadStatus:m.loadStatus,radialMaterialStatus:m.materialStatus,
           radialStatus:pending?"saving":failed?"error":m.saved?"saved":m.loadStatus==="recovered"?"recovered":"idle"};
       }
@@ -288,15 +288,15 @@ export function reduce(state, event) {
       }
       if(m.type==="organizer-state") {
         const pending=state.organizerStatus==="saving"&&m.result==="snapshot";
-        return {...state,organizer:{enabled:m.enabled,running:m.running,locked:m.locked,material:m.material,width:m.width,height:m.height,title:m.title,count:m.count,mode:m.mode,layout:m.layout,iconScale:m.iconScale??100,iconSpacing:m.iconSpacing??8,showNames:m.showNames??true,instance:m.instance??1,instances:m.instances??1,collectNew:m.collectNew??true,selectedCollectionId:m.selectedCollectionId??'default',collections:m.collections.map(collection=>({...collection}))},
+        return {...state,organizer:{enabled:m.enabled,running:m.running,locked:m.locked,material:m.material,textColor:m.textColor,width:m.width,height:m.height,title:m.title,count:m.count,mode:m.mode,layout:m.layout,iconScale:m.iconScale??100,iconSpacing:m.iconSpacing??8,showNames:m.showNames??true,instance:m.instance??1,instances:m.instances??1,collectNew:m.collectNew??true,selectedCollectionId:m.selectedCollectionId??'default',collections:m.collections.map(collection=>({...collection}))},
           organizerError:m.error,organizerLoadStatus:m.loadStatus,organizerMaterialStatus:m.materialStatus,
           organizerPending:pending?state.organizerPending:null,
           organizerStatus:pending?"saving":m.error||m.loadStatus==="failed"?"error":m.saved?"saved":m.loadStatus==="recovered"?"recovered":"idle"};
       }
       if(m.type==="weather-state") {
         const pending=state.weatherStatus==="saving"&&m.result==="snapshot";
-        const {enabled,running,locked,material,width,height,city,style="1"}=m;
-        return {...state,weather:{enabled,running,locked,material,width,height,city,style,instance:m.instance,instances:m.instances},
+        const {enabled,running,locked,material,width,height,city,style="1",textColor}=m;
+        return {...state,weather:{enabled,running,locked,material,width,height,city,style,textColor,instance:m.instance,instances:m.instances},
           weatherError:m.error,weatherLoadStatus:m.loadStatus,weatherMaterialStatus:m.materialStatus,
           weatherStatus:pending?"saving":m.error||m.loadStatus==="failed"?"error":m.saved?"saved":m.loadStatus==="recovered"?"recovered":"idle",
           weatherData:{loading:m.loading,error:m.weatherError,cacheWriteFailed:m.cacheWriteFailed,hasWeather:m.hasWeather,systemLocation:m.systemLocation,
@@ -313,17 +313,17 @@ export function reduce(state, event) {
       if(["performance-state","almanac-state","todayTodo-state"].includes(m.type)) {
         const scope=m.type==="todayTodo-state"?"todayTodo":m.type==="almanac-state"?"almanac":"performance";
         const pending=state[`${scope}Status`]==="saving" && m.result==="snapshot";
-        const {enabled,running,locked,material,width,height}=m;
+        const {enabled,running,locked,material,width,height,textColor}=m;
         const many=scope==="todayTodo"?{}:{instance:m.instance,instances:m.instances};
         const look={...(scope==="performance"?{style:m.style,color:m.color}:scope==="todayTodo"?{color:m.color}:{}),...many};
-        return {...state,[scope]:{enabled,running,locked,material,width,height,...look},
+        return {...state,[scope]:{enabled,running,locked,material,width,height,textColor,...look},
           [`${scope}Error`]:m.error,[`${scope}LoadStatus`]:m.loadStatus,[`${scope}MaterialStatus`]:m.materialStatus,
           [`${scope}Status`]:pending?"saving":m.error||m.loadStatus==="failed"?"error":m.saved?"saved":m.loadStatus==="recovered"?"recovered":"idle"};
       }
       if (m.type === "spectrum-state") {
         const pending=state.spectrumStatus==="saving" && m.result==="snapshot";
-        const {enabled,running,locked,width,height,style,scale,pulse,blocks,waves,color}=m;
-        return {...state,spectrum:{enabled,running,locked,width,height,style,scale,color,instance:m.instance,instances:m.instances,pulse:{...pulse},blocks:{...blocks},waves:{...waves}},
+        const {enabled,running,locked,width,height,style,scale,pulse,blocks,waves,color,material}=m;
+        return {...state,spectrum:{enabled,running,locked,width,height,style,scale,color,material,instance:m.instance,instances:m.instances,pulse:{...pulse},blocks:{...blocks},waves:{...waves}},
           spectrumError:m.error,spectrumLoadStatus:m.loadStatus,
           spectrumStatus:pending?"saving":m.error||m.loadStatus==="failed"?"error":m.saved?"saved":m.loadStatus==="recovered"?"recovered":"idle"};
       }

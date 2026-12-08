@@ -2,9 +2,11 @@ import {escapeHTML as h} from './dom.js';
 import {settingsFrame,settingsSelect,syncSettingsControlBusy,syncSettingsSelect,settingsReset,settingsColor,syncSettingsColor} from './settings-frame.js';
 import {settingsRange,syncSettingsRange} from './settings-range.js';
 import {t} from './localization.js';
+import {gaussianGlassOption} from './component-appearance.js';
 
 // Each style keeps its own bar settings; the sliders edit the style in use.
 const styles=()=>[['pulse',t('样式一','Style 1')],['blocks',t('样式二','Style 2')],['waves',t('样式三','Style 3')]];
+const materials=()=>[['none',t('无材质','No material')],gaussianGlassOption()];
 const px=t(' px',' px');
 const ranges=s=>[
   ['spectrum-size',t('组件大小','Widget size'),s.scale,50,300,'%','size'],
@@ -36,6 +38,7 @@ export function spectrumPage(state,tab='settings') {
   const disabled=state.spectrumStatus==='saving',s=state.spectrum;
   const body=tab==='settings'?
     `<div class="setting-row"><label for="spectrum-style">${t('音频样式','Spectrum style')}</label>${settingsSelect('spectrum-style',t('音频样式','Spectrum style'),s.style,styles(),disabled)}</div>`+
+    `<div class="setting-row"><label for="spectrum-material">${t('材质设置','Material')}</label>${settingsSelect('spectrum-material',t('材质设置','Material'),s.material??'none',materials(),disabled)}</div>`+
     ranges(s).map(([id,label,value,min,max,unit,key])=>`<div class="setting-row">${settingsRange(id,label,value,min,max,unit,disabled,'spectrum',key)}</div>`).join('')+
     // Only 样式二 is drawn in one colour.
     `<div data-spectrum-color${s.style==='blocks'?'':' hidden'}>${settingsColor('spectrum-color',t('组件颜色','Component color'),s.color,disabled)}</div>`+
@@ -51,6 +54,7 @@ export function syncSpectrumControls(root,state) {
     button.setAttribute('aria-checked',String(state.spectrum.enabled));button.disabled=disabled;
   });
   syncSettingsSelect(root,'spectrum-style',state.spectrum.style,styles(),disabled);
+  syncSettingsSelect(root,'spectrum-material',state.spectrum.material??'none',materials(),disabled);
   const color=root.querySelector('[data-spectrum-color]');if(color)color.hidden=state.spectrum.style!=='blocks';
   syncSettingsColor(root,'spectrum-color',state.spectrum.color,disabled);
   for(const [id,,value,min,max,unit,key] of ranges(state.spectrum)) {

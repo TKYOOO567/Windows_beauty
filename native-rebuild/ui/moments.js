@@ -1,10 +1,11 @@
 import {escapeHTML as h,toggle} from './dom.js';
+import {gaussianGlassOption,textColorSetting,syncTextColorSetting} from './component-appearance.js';
 import {settingsFrame,settingsSelect,syncSettingsSelect,settingsReset,settingsGroup} from './settings-frame.js';
 import {settingsRange,syncSettingsRange} from './settings-range.js';
 import {glassSettingsSection} from './glass-settings.js';
 import {t} from './localization.js';
 
-const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['none',t('无材质','No material')]];
+const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption(),['none',t('无材质','No material')]];
 // 样式一 is a 400×190 strip by default, 样式二 a 190×190 square by default; either can be resized.
 export const momentsStyles=()=>[['1',t('样式一','Style 1')],['2',t('样式二','Style 2')]];
 export const momentsLimit=60;
@@ -56,6 +57,7 @@ export function momentsPage(state,tab='settings'){
       `<div class="setting-row"><label for="moments-style">${t('时光样式','Style')}</label>${settingsSelect('moments-style',t('时光样式','Style'),p.style||'1',momentsStyles(),disabled)}</div>`+
       `<div class="setting-row"><label for="moments-material">${t('材质设置','Material')}</label>${settingsSelect('moments-material',t('材质设置','Material'),p.material,materials(),disabled)}</div>`,
       t('外观','Appearance'))+
+    textColorSetting('moments',state.moments.textColor,disabled)+
     glassSettingsSection('moments')+
     settingsReset('moments-reset',disabled):
     `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3><p>${h(description)}</p>
@@ -86,6 +88,7 @@ export function syncMomentsControls(root,state){
   syncSettingsRange(root,'moments-interval',p.interval,3,600,t(' 秒',' s'),disabled);
   syncSettingsSelect(root,'moments-style',p.style||'1',momentsStyles(),disabled);
   syncSettingsSelect(root,'moments-material',p.material,materials(),disabled);
+  syncTextColorSetting(root,'moments',state.moments.textColor,disabled);
   const reset=root.querySelector('[data-action="moments-reset"]');if(reset)reset.disabled=disabled;
   const status=root.querySelector('[data-settings-scope="moments"] .status');
   if(status){status.textContent=momentsStatus(state);status.hidden=!status.textContent;

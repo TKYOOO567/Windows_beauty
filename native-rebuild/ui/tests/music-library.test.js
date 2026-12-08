@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMusicLibrary,validMusicLibraryCommand,validMusicLibraryMessage} from '../music-library.js';
 import {createMusicDesktop,validMusicDesktopMessage} from '../music-desktop.js';
+import {musicDesktopPage} from '../music.js';
 import {createBridge,validHostMessage} from '../bridge.js';
 import {initialState} from '../state.js';
 import {widgets} from '../catalog.js';
@@ -14,6 +15,17 @@ const page=(revision=1)=>({version:1,type:'music-library-state',revision,loaded:
 const desktop=()=>({version:1,type:'music-desktop-state',enabled:false,running:false,stopped:false,
   locked:false,material:'liquid-glass',width:320,height:152,loadStatus:'loaded',error:'',
   smtc:{registered:true,status:'ready'},result:'snapshot',saved:false});
+
+test('桌面音乐接受并显示高斯玻璃与已保存的文字颜色',()=>{
+  const state={...desktop(),material:'gaussian-glass',textColor:'#2040a0'};
+  assert.equal(validHostMessage(state),true);
+  assert.equal(validHostMessage({...state,textColor:''}),true);
+  assert.equal(validHostMessage({...state,textColor:'#1020'}),false);
+  const page=musicDesktopPage(state);
+  assert.match(page,/<option value="gaussian-glass" selected>/);
+  assert.match(page,/data-component-text-color="musicDesktop"/);
+  assert.match(page,/#2040a0/i);
+});
 
 test('本地曲库协议拒绝路径、额外字段和无界分页',()=>{
   assert.equal(validMusicLibraryCommand('page',{offset:100,limit:100}),true);

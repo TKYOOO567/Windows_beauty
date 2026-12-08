@@ -1,5 +1,6 @@
 import {toggle,escapeHTML as h} from './dom.js';
-import {settingsFrame,settingsReset,settingsResetButton,settingsSelect,syncSettingsControlBusy,syncSettingsPending} from './settings-frame.js';
+import {gaussianGlass,gaussianGlassOption,textColorSetting,syncTextColorSetting,validOptionalTextColor} from './component-appearance.js';
+import {settingsFrame,settingsReset,settingsResetButton,syncSettingsControlBusy,syncSettingsPending} from './settings-frame.js';
 import {glassSettingsSection} from './glass-settings.js';
 import {t} from './localization.js';
 import {expandedWidgetPicker,syncExpandedWidgetPicker,validExpandedLayout,expandedSelectionSummary,decodeExpandedLayout,encodeExpandedLayout} from './expanded-widgets.js';
@@ -27,7 +28,8 @@ export function validIslandState(m) {
   const screens=Object.hasOwn(m||{},'screen')&&Array.isArray(m.screens);
   const animation=['hoverDelayMs','animationSpeed','bounce'].some(key=>Object.hasOwn(m||{},key));
   const hasAutoPopup=Object.hasOwn(m||{},'autoPopupEnabled');
-  return !!m && typeof m==='object' && !Array.isArray(m) && Object.keys(m).length===keys.length+(Object.hasOwn(m,'expandedLayout')?1:0)+(Object.hasOwn(m,'clockStyle')?1:0)+(Object.hasOwn(m,'calendarStyle')?1:0)+(Object.hasOwn(m,'countdownStyle')?1:0)+['countdownDate','countdownTitle','countdownReminder'].filter(key=>Object.hasOwn(m,key)).length+(Object.hasOwn(m,'shape')?1:0)+(compact?2:0)+(screens?2:0)+(animation?3:0)+(hasAutoPopup?1:0) &&
+  return !!m && typeof m==='object' && !Array.isArray(m) && Object.keys(m).length===keys.length+(Object.hasOwn(m,'expandedLayout')?1:0)+(Object.hasOwn(m,'clockStyle')?1:0)+(Object.hasOwn(m,'calendarStyle')?1:0)+(Object.hasOwn(m,'countdownStyle')?1:0)+['countdownDate','countdownTitle','countdownReminder'].filter(key=>Object.hasOwn(m,key)).length+(Object.hasOwn(m,'shape')?1:0)+(compact?2:0)+(screens?2:0)+(animation?3:0)+(hasAutoPopup?1:0)+(Object.hasOwn(m,"textColor")?1:0) &&
+    validOptionalTextColor(m.textColor) &&
     keys.every(key=>Object.hasOwn(m,key)) && m.version===1 && m.type==='dynamicIsland-state' &&
     ['enabled','running','locked','expanded','focusing','finished','saved','hideFullscreen','topmost','hover','autoHide'].every(key=>typeof m[key]==='boolean') &&
     (!hasAutoPopup||typeof m.autoPopupEnabled==='boolean') &&
@@ -49,7 +51,7 @@ export function validIslandState(m) {
     (!m.saved || (m.result==='applied' && !m.error && m.loadStatus==='loaded'));
 }
 export const islandSizes=['small','standard','large'];
-export const islandMaterials=['none','liquid-glass','frosted-glass'];
+export const islandMaterials=['none','liquid-glass','frosted-glass',gaussianGlass];
 export const islandAnimationSpeeds=['slow','normal','fast'];
 export const islandBounces=['subtle','normal','bouncy'];
 export const validIslandHoverDelay=value=>Number.isInteger(value)&&value>=100&&value<=1000;
@@ -83,7 +85,7 @@ export function validIslandPreview(m) {
     (m.error==='render'?m.image===''&&m.width===0&&m.height===0:
       m.width===960&&m.height===300&&m.image.length<1500000&&/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(m.image));
 }
-const materialOptions=()=>[['none',t('纯黑','Black')],['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')]];
+const materialOptions=()=>[['none',t('纯黑','Black')],['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption()];
 const sizeOptions=()=>[['small',t('小','Small')],['standard',t('标准','Standard')],['large',t('大','Large')]];
 const behaviorToggles=()=>[
   ['autoHide',t('空闲时隐藏','Hide when idle')],
@@ -146,6 +148,7 @@ function islandHome(state) {
           </div>
         </div>
       </div>
+      ${textColorSetting('dynamicIsland',p.textColor,busy(state))}
       <section class="island-display" aria-label="${t('显示','Display')}">
         <div class="island-appearance__head"><h2>${t('显示','Display')}</h2></div>
         <div class="island-appearance__body">
@@ -235,6 +238,7 @@ export function syncIslandControls(root,state) {
   if(!pendingPanel?.querySelector('[data-island-notifications]'))syncSettingsPending(pendingPanel || root.querySelector('[data-action="island-toggle"]'),state.dynamicIslandStatus==='saving');
   state=releaseState(state);
   const p=state.dynamicIsland,disabled=busy(state);
+  syncTextColorSetting(root,'dynamicIsland',p.textColor,disabled);
   const syncBusy=(control,inactive=disabled)=>{
     syncSettingsControlBusy(control,inactive);
     control.toggleAttribute('data-island-pending',state.dynamicIslandStatus==='saving'&&inactive);

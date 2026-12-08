@@ -1,10 +1,11 @@
 import {settingsFrame,settingsSelect,settingsGroup,syncSettingsSelect,settingsReset,syncSettingsControlBusy} from './settings-frame.js';
+import {gaussianGlassOption,textColorSetting,syncTextColorSetting} from './component-appearance.js';
 import {glassSettingsSection} from './glass-settings.js';
 import {escapeHTML,toggle} from './dom.js';
 import {t} from './localization.js';
 import {organizerDisplayedEnabled} from './state.js';
 import {settingsRange,syncSettingsRange} from './settings-range.js';
-const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['none',t('无材质','No material')]];
+const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption(),['none',t('无材质','No material')]];
 export function organizerStatus(state){
   if(state.organizerStatus==='saving')return typeof state.organizerPending==='boolean'
     ? state.organizerPending?t('正在开启...','Starting...'):t('正在关闭...','Stopping...')
@@ -42,6 +43,7 @@ export function organizerPage(state,tab='settings'){
         aria-label="${escapeHTML(t('收纳名称','Collection name'))}" maxlength="160" hidden>
     </div>`,t('名称','Name'))+
     settingsGroup(`<div class="setting-row"><label for="organizer-material">${t('材质设置','Material')}</label>${settingsSelect('organizer-material',t('材质设置','Material'),p.material,materials(),disabled)}</div>`,t('材质','Material'))+
+    textColorSetting('organizer',state.organizer.textColor,disabled)+
     glassSettingsSection('organizer')+
     settingsGroup(
     `<div class="setting-row">${settingsRange('organizer-icon-scale',t('图标大小','Icon size'),p.iconScale??70,50,120,'%',disabled,'organizer','iconScale')}</div>`+
@@ -138,6 +140,7 @@ export function syncOrganizerControls(root,state){
     label.textContent=disabled?organizerStatus(state):'';label.hidden=!disabled;
   });
   syncSettingsSelect(root,'organizer-material',state.organizer.material,materials(),disabled);
+  syncTextColorSetting(root,'organizer',state.organizer.textColor,disabled);
   const title=root.querySelector('[data-organizer-title]');
   if(title) {
     if(title.textContent!==state.organizer.title)title.textContent=state.organizer.title;

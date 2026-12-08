@@ -162,6 +162,14 @@ test("便签所见即所得编辑、格式工具与保存回归", { skip: !enabl
       await f.emit({ version: 1, type: "notes-material", status: "ready" });
       assert.equal(await f.page.locator("[data-notes-root]").evaluate((element) => getComputedStyle(element).backgroundColor),
         "rgba(0, 0, 0, 0)", "the compact note reveals the same native frosted material as other widgets");
+      const title = f.page.locator("[data-notes-title]");
+      const textColor = (element) => element.evaluate((node) => getComputedStyle(node).color);
+      const defaultColor = await textColor(title);
+      await f.emit({ version: 1, type: "notes-appearance", textColor: 0x123456 });
+      assert.equal(await textColor(title), "rgb(18, 52, 86)");
+      assert.equal(await textColor(f.rich), "rgb(18, 52, 86)");
+      await f.emit({ version: 1, type: "notes-appearance", textColor: -1 });
+      assert.equal(await textColor(title), defaultColor);
       const before = await f.page.locator("[data-notes-root]").boundingBox();
       await f.rich.hover(); await f.page.mouse.wheel(0, 420);
       await f.page.waitForFunction(() => document.querySelector("[data-notes-rich]").scrollTop > 0);

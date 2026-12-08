@@ -11,6 +11,7 @@ import {mountMusicProviderAccountView,MUSIC_PROVIDERS} from './music-provider-ac
 import {createMusicWallpaperGallery} from './music-wallpaper-gallery.js';
 import {openMusicPlaylistSelection} from './music-playlist-selection.js';
 import {musicTrackLiked,canLikeMusicTrack} from './music-online.js';
+import {syncTextColorSetting} from './component-appearance.js';
 
 const NAVS = ["recommendations", "albums", "favorites", "recent", "local", "playlists"];
 const SCROLLERS = "[data-music-home-content], [data-music-home-sidebar], [data-music-scroll], .MusicContent, .MusicMain, .MusicPanelBody, .MusicPlayerPanel, .MusicPlaylistItems, .MusicSettingsBody, [data-music-font-list]";
@@ -1174,6 +1175,15 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
         button.disabled=replacement.disabled;
         button.setAttribute('aria-checked',replacement.getAttribute('aria-checked'));
       }
+      const material=surface.querySelector('[data-music-desktop-material]');
+      const nextMaterial=next.querySelector('[data-music-desktop-material]');
+      if(material&&nextMaterial) {
+        material.disabled=nextMaterial.disabled;
+        material.value=nextMaterial.value;
+        for(const option of material.options)option.toggleAttribute('selected',option.value===nextMaterial.value);
+      }
+      const controls=desktopControls?.state;
+      syncTextColorSetting(surface,'musicDesktop',controls?.textColor,controls?.pending);
       const status=surface.querySelector('.status'),nextStatus=next.querySelector('.status');
       if(status&&nextStatus) {
         status.textContent=nextStatus.textContent;status.hidden=nextStatus.hidden;

@@ -1,9 +1,10 @@
 import {escapeHTML as h,toggle} from './dom.js';
+import {gaussianGlassOption,textColorSetting,syncTextColorSetting} from './component-appearance.js';
 import {settingsFrame,settingsSelect,syncSettingsSelect,settingsReset,settingsColor,syncSettingsColor,settingsGroup} from './settings-frame.js';
 import {glassSettingsSection} from './glass-settings.js';
 import {t} from './localization.js';
 
-const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['none',t('无材质','No material')]];
+const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption(),['none',t('无材质','No material')]];
 // 样式一 is a 400×190 strip by default; the other two are 190×190 squares by default.
 export const countdownStyles=()=>[['1',t('样式一','Style 1')],['2',t('样式二','Style 2')],['3',t('样式三','Style 3')]];
 export const countdownPresets=()=>[['springFestival',t('春节','Spring Festival')],['newYear',t('元旦','New Year’s Day')],['labourDay',t('劳动节','Labour Day')],
@@ -62,6 +63,7 @@ export function countdownPage(state,tab='settings'){
       settingsColor('countdown-accent',t('强调色','Accent color'),p.accent,disabled)+
       `<div class="setting-row"><label for="countdown-material">${t('材质设置','Material')}</label>${settingsSelect('countdown-material',t('材质设置','Material'),p.material,materials(),disabled)}</div>`,
       t('外观','Appearance'))+
+    textColorSetting('countdown',state.countdown.textColor,disabled)+
     glassSettingsSection('countdown')+
     settingsReset('countdown-reset',disabled):
     `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3><p>${h(description)}</p>
@@ -89,6 +91,7 @@ export function syncCountdownControls(root,state){
   syncSettingsSelect(root,'countdown-mode',p.mode,modes(),disabled);
   syncSettingsSelect(root,'countdown-style',p.style||'1',countdownStyles(),disabled);
   syncSettingsSelect(root,'countdown-material',p.material,materials(),disabled);
+  syncTextColorSetting(root,'countdown',state.countdown.textColor,disabled);
   syncSettingsColor(root,'countdown-color',p.color,disabled);
   syncSettingsColor(root,'countdown-accent',p.accent,disabled);
   const reset=root.querySelector('[data-action="countdown-reset"]');if(reset)reset.disabled=disabled;

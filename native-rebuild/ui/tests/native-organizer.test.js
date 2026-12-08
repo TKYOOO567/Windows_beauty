@@ -176,7 +176,7 @@ test('organizer settings omit collected-item statistics while retaining controls
       const html=organizerPage(state);
       assert.equal(state.organizer.count,count,'native count data is still retained');
       assert.doesNotMatch(html,/已收纳项目|Collected items|\d+ 个项目|\d+ items?/);
-      assert.equal((html.match(/class="setting-row(?:\s|")/g)||[]).length,6,'settings expose name, material, size, spacing, name visibility and collecting new icons');
+      assert.equal((html.match(/class="setting-row(?:\s|")/g)||[]).length,7,'settings expose name, material, text color, size, spacing, name visibility and collecting new icons');
       assert.match(html,/data-organizer-title[\s\S]*id="organizer-material"/);
       assert.doesNotMatch(html,/data-action="organizer-rename"/);
       assert.ok(html.indexOf('id="organizer-material"')<html.indexOf('id="organizer-icon-scale"'));

@@ -1,10 +1,11 @@
 import {escapeHTML as h} from './dom.js';
+import {gaussianGlassOption,textColorSetting,syncTextColorSetting} from './component-appearance.js';
 import {settingsFrame,settingsSelect,syncSettingsSelect,settingsReset,settingsColor,syncSettingsColor} from './settings-frame.js';
 import {glassSettingsSection} from './glass-settings.js';
 import {t} from './localization.js';
 import {todoBoardMarkup} from './todo-board.js';
 
-const materials=()=>[['solid',t('普通','Standard')],['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['none',t('无材质','No material')]];
+const materials=()=>[['solid',t('普通','Standard')],['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption(),['none',t('无材质','No material')]];
 export function todayTodoStatus(state) {
   if(state.todayTodoStatus==='saving')return '';
   if(state.todayTodoStatus==='loading')return t('正在读取设置...','Loading settings...');
@@ -31,6 +32,7 @@ export function todayTodoPage(state,tab='settings') {
   const body=tab==='todo'?todoBoardMarkup('widget'):tab==='settings'?
     `<div class="setting-row"><label for="todayTodo-material">${t('材质设置','Material')}</label>${settingsSelect('todayTodo-material',t('材质设置','Material'),p.material,materials(),disabled)}</div>`+
     settingsColor('todayTodo-color',t('组件颜色','Component color'),p.color??'#2c2c2e',disabled)+
+    textColorSetting('todayTodo',state.todayTodo.textColor,disabled)+
     glassSettingsSection('todayTodo')+
     `${settingsReset('todayTodo-reset',disabled)}`:
     `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3><p>${h(description)}</p><p>${t('清单仅显示今天的待办，修改与日历同步。点击圆圈勾选完成，右键某条待办可编辑或删除。右键菜单中“新建待办”添加今天的事项，“新建清单”添加另一份独立桌面组件。各清单分别保存位置、大小和材质，关闭一份不影响其他清单。更多内容可用鼠标滚轮直接上下滑动，不显示翻页箭头和滚动条；也可拖拽边框放大，支持锁定位置。重复日程的预览项沿用日历的系列操作。','Only today’s tasks are shown and changes sync with the calendar. Check a circle to complete or right-click a task to edit or delete. New task adds an item for today. New checklist adds an independent desktop widget. Each checklist keeps its own position, size and material; closing one leaves the others open. Use the mouse wheel to scroll directly without paging arrows or a scrollbar. Drag the borders to enlarge, or lock the position. Projected repeating tasks use calendar series actions.')}</p></div>`;
@@ -44,6 +46,7 @@ export function syncTodayTodoControls(root,state) {
     button.setAttribute('aria-checked',String(state.todayTodo.enabled));button.disabled=disabled;
   });
   syncSettingsSelect(root,'todayTodo-material',state.todayTodo.material,materials(),disabled);
+  syncTextColorSetting(root,'todayTodo',state.todayTodo.textColor,disabled);
   syncSettingsColor(root,'todayTodo-color',state.todayTodo.color??'#2c2c2e',disabled);
   const reset=root.querySelector('[data-action="todayTodo-reset"]');if(reset)reset.disabled=disabled;
   const status=root.querySelector('[data-settings-scope="todayTodo"] .status');

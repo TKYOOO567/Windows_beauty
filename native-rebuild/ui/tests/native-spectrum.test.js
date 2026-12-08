@@ -22,12 +22,13 @@ test('spectrum state carries the blocks style settings',()=>{
   assert.equal(validHostMessage(message()),true);
   assert.equal(validHostMessage(message({width:2640,height:600,scale:300,style:'blocks',blocks:{barWidth:24,barGap:0}})),true);
   assert.equal(validHostMessage(message({style:'waves',waves:{barWidth:24,barGap:12}})),true);
+  assert.equal(validHostMessage(message({material:'gaussian-glass'})),true);
   for(const fields of [{material:'liquid-glass'},{style:'ripples'},{waves:{barWidth:1,barGap:1}},{scale:49},{scale:301},{pulse:{barWidth:1,barGap:2}},
     {blocks:{barWidth:25,barGap:1}},{blocks:{barWidth:9,barGap:13}},{pulse:{barWidth:8}},{barWidth:9},
     {width:199},{height:59},{width:2641},{extra:true},{error:'other'}])
     assert.equal(validHostMessage(message(fields)),false,JSON.stringify(fields));
   const state=reduce(initialState(),{type:'host',message:message({enabled:true,running:true,style:'blocks',scale:150,blocks:{barWidth:12,barGap:3},result:'applied',saved:true,loadStatus:'loaded'})});
-  assert.deepEqual(state.spectrum,{enabled:true,running:true,locked:false,width:880,height:120,style:'blocks',scale:150,color:'#ffffff',instance:1,instances:1,
+  assert.deepEqual(state.spectrum,{enabled:true,running:true,locked:false,width:880,height:120,style:'blocks',scale:150,color:'#ffffff',material:'none',instance:1,instances:1,
     pulse:{barWidth:8,barGap:2},blocks:{barWidth:12,barGap:3},waves:{barWidth:5,barGap:1}});
   assert.equal(state.spectrumStatus,'saved');
   const failed=reduce(initialState(),{type:'host',message:message({error:'runtime'})});

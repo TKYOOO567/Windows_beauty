@@ -1,9 +1,10 @@
 import {escapeHTML as h} from './dom.js';
+import {gaussianGlassOption,textColorSetting,syncTextColorSetting} from './component-appearance.js';
 import {settingsFrame,settingsSelect,syncSettingsSelect,settingsReset} from './settings-frame.js';
 import {glassSettingsSection} from './glass-settings.js';
 import {t} from './localization.js';
 
-const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['none',t('无材质','No material')]];
+const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],gaussianGlassOption(),['none',t('无材质','No material')]];
 export function almanacStatus(state) {
   if(state.almanacStatus==='saving')return '';
   if(state.almanacStatus==='loading')return t('正在读取设置...','Loading settings...');
@@ -29,6 +30,7 @@ export function almanacPage(state,tab='settings') {
   const disabled=state.almanacStatus==='saving',p=state.almanac;
   const body=tab==='settings'?
     `<div class="setting-row"><label for="almanac-material">${t('材质设置','Material')}</label>${settingsSelect('almanac-material',t('材质设置','Material'),p.material,materials(),disabled)}</div>`+
+    textColorSetting('almanac',state.almanac.textColor,disabled)+
     glassSettingsSection('almanac')+
     `${settingsReset('almanac-reset',disabled)}`:
     `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3><p>${h(description)}</p><p>${t('日期随本地时间跨日更新。宜忌内容可横向滚动，组件可拖动、调整大小或锁定。支持 1900—2100 年。','The date updates at local midnight. Scroll activities horizontally. Drag, resize or lock the widget. Supports 1900-2100.')}</p></div>`;
@@ -41,6 +43,7 @@ export function syncAlmanacControls(root,state) {
     button.setAttribute('aria-checked',String(state.almanac.enabled));button.disabled=disabled;
   });
   syncSettingsSelect(root,'almanac-material',state.almanac.material,materials(),disabled);
+  syncTextColorSetting(root,'almanac',state.almanac.textColor,disabled);
   const reset=root.querySelector('[data-action="almanac-reset"]');if(reset)reset.disabled=disabled;
   const status=root.querySelector('[data-settings-scope="almanac"] .status');
   if(status) {
