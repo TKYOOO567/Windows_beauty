@@ -1,10 +1,10 @@
-name: Build and sign Windows x64 installer
+name: Build Windows x64 release input
 
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Existing tag to build, sign, and attach to its Release (for example v1.1.11). Leave empty to build a signed artifact only.'
+        description: 'Existing tag to compile for local signing (for example v1.1.11). Leave empty for a build check.'
         type: string
         required: false
   push:
@@ -16,29 +16,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    outputs:
-      tag: ${{ steps.source.outputs.tag }}
-      commit: ${{ steps.version.outputs.commit }}
-      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Check public signing configuration
-        shell: pwsh
-        env:
-          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          LUME_SIGNING_ENDPOINT: ${{ vars.LUME_SIGNING_ENDPOINT }}
-          LUME_SIGNING_ACCOUNT: ${{ vars.LUME_SIGNING_ACCOUNT }}
-          LUME_SIGNING_PROFILE: ${{ vars.LUME_SIGNING_PROFILE }}
-          LUME_RELEASE_SIGNER_SUBJECT: ${{ vars.LUME_RELEASE_SIGNER_SUBJECT }}
-        run: |
-          $required = @('AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID',
-            'LUME_SIGNING_ENDPOINT', 'LUME_SIGNING_ACCOUNT', 'LUME_SIGNING_PROFILE', 'LUME_RELEASE_SIGNER_SUBJECT')
-          $missing = $required | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) }
-          if ($missing) {
-            throw "Configure public code signing in repository Actions variables (see BUILDING.md): $($missing -join ', ')"
-          }
-
       - name: Select source
         id: source
         shell: pwsh
@@ -82,9 +60,11 @@ jobs:
           }
           $commit = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Could not identify the checked-out commit' }
-          if ($env:GITHUB_EVENT_NAME -eq 'push') {
-            $eventCommit = git rev-parse "$env:GITHUB_SHA^{commit}"
-            if ($LASTEXITCODE -ne 0 -or $eventCommit -cne $commit) { throw 'The pushed tag moved before checkout.' }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') {
+            $eventCommit = git rev-parse --verify "$($env:GITHUB_SHA)^{commit}"
+            if ($LASTEXITCODE -ne 0 -or $eventCommit -cne $commit) {
+              throw 'The checked-out release tag no longer matches the tag-push event.'
+            }
           }
           git merge-base --is-ancestor $commit refs/remotes/origin/main
           if ($LASTEXITCODE -ne 0) { throw 'The release source must be in the history of main.' }
@@ -100,7 +80,8 @@ jobs:
           cmake --preset windows-release || exit /b 1
           cmake --build --preset windows-release --parallel 4 --target LumeShell LumeLauncher LumeMusicHost LumeIconHost
 
-      - name: Stage application for signing
+      - name: Stage application for local signing
+        if: steps.source.outputs.tag != ''
         shell: pwsh
         env:
           RELEASE_TAG: ${{ steps.source.outputs.tag }}
@@ -127,267 +108,17 @@ jobs:
 
           @{
             version = $env:RELEASE_VERSION
-            tag = [string]$env:RELEASE_TAG
+            tag = $env:RELEASE_TAG
             commit = $env:SOURCE_COMMIT
             runId = $env:GITHUB_RUN_ID
           } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $inputDir 'source.json') -Encoding utf8
 
-      - name: Upload signing inputs
+      - name: Upload application for local signing
+        if: steps.source.outputs.tag != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-x64-signing-input
           path: ${{ runner.temp }}/lume-release-input/
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 1
-
-  sign:
-    needs: build
-    runs-on: windows-2022
-    environment: release-signing
-    permissions:
-      contents: read
-      id-token: write
-    outputs:
-      installer: ${{ steps.installer.outputs.name }}
-      sha256: ${{ steps.installer.outputs.sha256 }}
-    steps:
-      - name: Check out installer recipe and signing tools
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            native-rebuild/packaging/WindowsBeautySetup.iss
-            native-rebuild/packaging/installer-languages/ChineseSimplified.isl
-            native-rebuild/tools/signing/Signing-Common.ps1
-            native-rebuild/tools/signing/Invoke-ArtifactReleaseSigning.ps1
-          sparse-checkout-cone-mode: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: windows-x64-signing-input
-          path: ${{ runner.temp }}/lume-release-input
-
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Prepare installer compiler and public signing client
-        shell: pwsh
-        env:
-          LUME_SIGNING_ENDPOINT: ${{ vars.LUME_SIGNING_ENDPOINT }}
-          LUME_SIGNING_ACCOUNT: ${{ vars.LUME_SIGNING_ACCOUNT }}
-          LUME_SIGNING_PROFILE: ${{ vars.LUME_SIGNING_PROFILE }}
-        run: |
-          $tool = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
-          $inno = Join-Path $env:RUNNER_TEMP 'inno-compiler'
-          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $tool
-          if ((Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C') {
-            throw 'Inno Setup download hash mismatch'
-          }
-          $toolRun = Start-Process -FilePath $tool -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$inno`"" -Wait -PassThru -WindowStyle Hidden
-          $compiler = Join-Path $inno 'ISCC.exe'
-          if ($toolRun.ExitCode -ne 0 -or !(Test-Path -LiteralPath $compiler -PathType Leaf)) {
-            throw "Could not install the Inno Setup compiler (exit $($toolRun.ExitCode))"
-          }
-
-          . ./native-rebuild/tools/signing/Signing-Common.ps1
-          $sdk = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits\10\bin'
-          $signTool = Find-LumeSigningSdkTool 'signtool.exe' (Join-Path $sdk '10.0.26100.0/x64/signtool.exe')
-          $package = Join-Path $env:RUNNER_TEMP 'artifact-signing-client.zip'
-          $client = Join-Path $env:RUNNER_TEMP 'artifact-signing-client'
-          Invoke-WebRequest -Uri 'https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg' -OutFile $package
-          if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne '35375A4BC4E1102DA729FC3D8D9925F774C3BAAE6B8B7FF6398D948CA9AB0D8A') {
-            throw 'Artifact Signing client download hash mismatch'
-          }
-          Expand-Archive -LiteralPath $package -DestinationPath $client
-          $metadata = Join-Path $env:RUNNER_TEMP 'lume-signing-metadata.json'
-          if ($env:LUME_SIGNING_ENDPOINT -notmatch '\Ahttps://[a-z0-9]+\.codesigning\.azure\.net/?\z') {
-            throw 'Use the regional HTTPS Azure Artifact Signing endpoint.'
-          }
-          @{
-            Endpoint = $env:LUME_SIGNING_ENDPOINT
-            CodeSigningAccountName = $env:LUME_SIGNING_ACCOUNT
-            CertificateProfileName = $env:LUME_SIGNING_PROFILE
-            CorrelationId = $env:GITHUB_RUN_ID
-            ExcludeCredentials = @('EnvironmentCredential', 'WorkloadIdentityCredential', 'ManagedIdentityCredential',
-              'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential',
-              'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential', 'BrokerCredential')
-          } | ConvertTo-Json | Set-Content -LiteralPath $metadata -Encoding utf8NoBOM
-          "LUME_RELEASE_ISCC=$compiler" >> $env:GITHUB_ENV
-          "LUME_RELEASE_SIGNTOOL=$signTool" >> $env:GITHUB_ENV
-          "LUME_RELEASE_DLIB=$(Join-Path $client 'bin/x64/Azure.CodeSigning.Dlib.dll')" >> $env:GITHUB_ENV
-          "LUME_RELEASE_SIGNING_METADATA=$metadata" >> $env:GITHUB_ENV
-
-      - name: Authenticate to Azure using GitHub OIDC
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Sign application and build signed installer
-        id: installer
-        shell: pwsh
-        env:
-          RELEASE_VERSION: ${{ needs.build.outputs.version }}
-          SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
-          RELEASE_TAG: ${{ needs.build.outputs.tag }}
-          LUME_RELEASE_SIGNER_SUBJECT: ${{ vars.LUME_RELEASE_SIGNER_SUBJECT }}
-          LUME_RELEASE_SIGNER_PROFILE_EKU: ${{ vars.LUME_RELEASE_SIGNER_PROFILE_EKU }}
-        run: |
-          $scripts = Join-Path $env:GITHUB_WORKSPACE 'native-rebuild/tools/signing'
-          $helper = Join-Path $scripts 'Invoke-ArtifactReleaseSigning.ps1'
-          . (Join-Path $scripts 'Signing-Common.ps1')
-          . $helper
-
-          $inputDir = Join-Path $env:RUNNER_TEMP 'lume-release-input'
-          $source = Get-Content -LiteralPath (Join-Path $inputDir 'source.json') -Raw | ConvertFrom-Json
-          if ($source.version -cne $env:RELEASE_VERSION -or $source.commit -cne $env:SOURCE_COMMIT -or
-              ([string]$source.tag) -cne ([string]$env:RELEASE_TAG) -or $source.runId -cne $env:GITHUB_RUN_ID) {
-            throw 'Signing inputs do not match this build.'
-          }
-          $stage = Join-Path $inputDir 'payload'
-          foreach ($file in Get-LumeOwnedSigningFiles) {
-            $path = Join-Path $stage $file
-            if ($file -in @('LumeSetupShutdown.exe', 'lume-mpv-stream.dll') -and
-                !(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
-            Invoke-LumeArtifactReleaseSigning -Path $path
-          }
-
-          $out = Join-Path $env:GITHUB_WORKSPACE 'dist'
-          $uninstallers = Join-Path $env:RUNNER_TEMP 'signed-uninstallers'
-          New-Item -ItemType Directory -Path $out, $uninstallers | Out-Null
-          $recipe = Join-Path $env:GITHUB_WORKSPACE 'native-rebuild/packaging/WindowsBeautySetup.iss'
-          $signCommand = New-LumeInnoSigningCommand -PowerShellPath (Join-Path $PSHOME 'pwsh.exe') -HelperPath $helper
-          & $env:LUME_RELEASE_ISCC "/Srelease=$signCommand" "/DPayloadDir=$stage" "/DOutputDir=$out" "/DReleaseVersion=$env:RELEASE_VERSION" "/DSignedUninstallerDirectory=$uninstallers" $recipe
-          $name = "LUME-$env:RELEASE_VERSION.exe"
-          $installer = Join-Path $out $name
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $installer -PathType Leaf)) {
-            throw 'Inno Setup did not produce a signed installer'
-          }
-          Assert-LumePublicReleaseSignature -Path $installer
-          $manifest = @(Get-ChildItem -LiteralPath $stage -File -Force -Recurse | ForEach-Object {
-            @{
-              path = [IO.Path]::GetRelativePath($stage, $_.FullName)
-              sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
-            }
-          })
-          ConvertTo-Json -InputObject $manifest -Depth 2 | Set-Content -LiteralPath 'dist/install-manifest.json' -Encoding utf8
-          "name=$name" >> $env:GITHUB_OUTPUT
-          "sha256=$((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: windows-x64-installer-for-verification
-          path: dist/
-          retention-days: 1
-          if-no-files-found: error
-
-  verify:
-    needs: sign
-    runs-on: windows-2022
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: windows-x64-installer-for-verification
-          path: dist
-
-      - name: Smoke-test signed installer and uninstaller
-        shell: pwsh
-        env:
-          INSTALLER_NAME: ${{ needs.sign.outputs.installer }}
-          INSTALLER_SHA256: ${{ needs.sign.outputs.sha256 }}
-          LUME_RELEASE_SIGNER_SUBJECT: ${{ vars.LUME_RELEASE_SIGNER_SUBJECT }}
-          LUME_RELEASE_SIGNER_PROFILE_EKU: ${{ vars.LUME_RELEASE_SIGNER_PROFILE_EKU }}
-        run: |
-          $installer = Join-Path $env:GITHUB_WORKSPACE "dist/$env:INSTALLER_NAME"
-          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $env:INSTALLER_SHA256) {
-            throw 'Installer hash differs from the signing job'
-          }
-          $installed = Join-Path $env:RUNNER_TEMP 'windows-beauty-smoke-test'
-          $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$installed`"" -Wait -PassThru -WindowStyle Hidden
-          if ($install.ExitCode -ne 0) { throw "Installer smoke test exited with $($install.ExitCode)" }
-          $manifest = Get-Content -LiteralPath 'dist/install-manifest.json' -Raw | ConvertFrom-Json
-          foreach ($file in $manifest) {
-            $installedFile = Join-Path $installed $file.path
-            if (!(Test-Path -LiteralPath $installedFile -PathType Leaf) -or
-                (Get-FileHash -LiteralPath $installedFile -Algorithm SHA256).Hash -ine $file.sha256) {
-              throw "Installed file missing or different: $($file.path)"
-            }
-          }
-          $uninstaller = Get-AuthenticodeSignature -LiteralPath (Join-Path $installed 'unins000.exe')
-          $eku = if ($uninstaller.SignerCertificate) {
-            $uninstaller.SignerCertificate.Extensions['2.5.29.37'].EnhancedKeyUsages.Value
-          }
-          if ($uninstaller.Status -ne 'Valid' -or $uninstaller.SignatureType -ne 'Authenticode' -or
-              !$uninstaller.TimeStamperCertificate -or $uninstaller.SignerCertificate.Subject -cne $env:LUME_RELEASE_SIGNER_SUBJECT -or
-              '1.3.6.1.4.1.311.97.1.0' -notin $eku -or
-              ($env:LUME_RELEASE_SIGNER_PROFILE_EKU -and $env:LUME_RELEASE_SIGNER_PROFILE_EKU -notin $eku)) {
-            throw 'The installed uninstaller is missing the expected public and timestamped signature'
-          }
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          path: dist/${{ needs.sign.outputs.installer }}
-          archive: false
-          if-no-files-found: error
-
-  release:
-    needs: [build, sign, verify]
-    if: needs.build.outputs.tag != ''
-    runs-on: ubuntu-latest
-    concurrency:
-      group: windows-installer-${{ needs.build.outputs.tag }}
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ${{ needs.sign.outputs.installer }}
-          path: dist
-
-      - name: Attach installer to release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build.outputs.tag }}
-          SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
-          INSTALLER_NAME: ${{ needs.sign.outputs.installer }}
-          INSTALLER_SHA256: ${{ needs.sign.outputs.sha256 }}
-        run: |
-          tag_ref="refs/tags/$RELEASE_TAG"
-          refs=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "$tag_ref" "$tag_ref^{}")
-          tag_commit=$(awk -v tag="$tag_ref" '$2 == tag { plain = $1 } $2 == tag "^{}" { peeled = $1 } END { print (peeled == "" ? plain : peeled) }' <<< "$refs")
-          if [[ "$tag_commit" != "$SOURCE_COMMIT" ]]; then
-            echo "The tag moved while the installer was building."
-            exit 1
-          fi
-
-          installer="dist/$INSTALLER_NAME"
-          digest=$(sha256sum "$installer" | awk '{print $1}')
-          if [[ "$digest" != "$INSTALLER_SHA256" ]]; then
-            echo 'Installer hash differs from the signing job.'
-            exit 1
-          fi
-          if ! assets=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets 2>release-view.log); then
-            if [[ "$GITHUB_EVENT_NAME" == 'push' ]] && grep -Fxq 'release not found' release-view.log; then
-              gh release create "$RELEASE_TAG" "$installer" --repo "$GITHUB_REPOSITORY" \
-                --verify-tag --draft --title "Windows Beauty $RELEASE_TAG" --generate-notes
-              exit 0
-            fi
-            cat release-view.log >&2
-            exit 1
-          fi
-
-          existing=$(jq -r --arg name "${installer##*/}" '.assets[] | select(.name == $name) | .digest // "unknown"' <<< "$assets")
-          if [[ -n "$existing" ]]; then
-            if [[ "sha256:$digest" != "$existing" ]]; then
-              echo "A different installer already exists for $RELEASE_TAG."
-              exit 1
-            fi
-            echo 'The release already contains this installer.'
-            exit 0
-          fi
-          gh release upload "$RELEASE_TAG" "$installer" --repo "$GITHUB_REPOSITORY"
+          retention-days: 14

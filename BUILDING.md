@@ -82,29 +82,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\scripts\package-orig
   -IncludeWallpaperValidationRuntime -WallpaperValidationOnly -VerificationMode Quick -OutputDirectory <输出目录>
 ```
 
-### 在 GitHub Actions 签名与发布
+### GitHub Actions 构建与本机签名发布
 
-公开发布使用 Azure Artifact Signing 的 **Public Trust** 证书配置。签名密钥由服务在硬件中管理。需要一次性通过身份验证并配置 GitHub OIDC。Azure 对公开信任证书设有地区限制，个人开发者须位于美国或加拿大，组织按 Azure 的支持地区核对。 [Azure 开通条件](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) · [签名证书信任模型](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-trust-models)
+推送版本标签会触发 **Build Windows x64 release input**，也可以从 `main` 手动运行并填写现有的 `release_tag`。工作流使用只读仓库令牌，编译并保存 `windows-x64-signing-input` 产物，有效期为 14 天。本机签名服务通过出站 HTTPS 获取成功的构建，校验标签和提交，签名并验证安装包和卸载器，再将 `LUME-X.Y.Z.exe` 添加到 `TKYOOO567/Windows_beauty` 对应标签的 Release。手动运行需要已有 Release。推送的新标签尚无 Release 时，服务会创建附有签名安装包的 Release 草稿。已有 ZIP 和安装包附件保留。
 
-1. 在 Azure 创建 Artifact Signing 账户和 **Public Trust** 证书配置。在 Microsoft Entra 创建应用，向它授予该证书配置范围的 **Artifact Signing Certificate Profile Signer**。在应用的 **Certificates & secrets → Federated credentials** 添加联邦凭据。
-2. 发行者填写 `https://token.actions.githubusercontent.com`，受众填写 `api://AzureADTokenExchange`。当前仓库默认采用包含数字 ID 的主题格式，填写 `repo:TKYOOO567@190903274/Windows_beauty@1485578361:environment:release-signing`。仓库的 `release-signing` 环境默认仅允许从 `main` 运行签名。 [GitHub Azure OIDC 配置](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure) · [不可变主题格式](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
-3. 打开仓库的 **Settings → Secrets and variables → Actions → Variables**，填写下表的仓库变量。 [仓库 Actions 变量](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables)
+1. 签名机需要 PowerShell 7.4 或更新版本、GitHub CLI、Windows SDK 的 SignTool、Inno Setup 6，以及由公开受信任的 CA 签发的代码签名证书。请在运行服务的 Windows 用户下配置证书和私钥提供程序，取得证书的完整指纹及 CA 的 RFC 3161 时间戳 URL。签名私钥由本机已注册的提供程序访问。
+2. 在同一 Windows 用户下运行 `gh auth login --hostname github.com`。使用细粒度令牌时，将范围限定到此仓库，并授予 `Actions: Read` 和 `Contents: Read and write`。 [GitHub CLI 登录](https://cli.github.com/manual/gh_auth_login) · [Actions 产物权限](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact) · [Release 上传权限](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
+3. 在仓库根目录启动签名服务。证书位于计算机证书存储时添加 `-CertificateStoreLocation LocalMachine`，需要指定 Inno Setup 时添加 `-IsccPath '<ISCC.exe 的完整路径>'`。
 
-| 变量 | 填写内容 |
-|---|---|
-| `AZURE_CLIENT_ID` | Entra 应用的 Application (client) ID |
-| `AZURE_TENANT_ID` | Entra 的 Directory (tenant) ID |
-| `AZURE_SUBSCRIPTION_ID` | Artifact Signing 账户所在的订阅 ID |
-| `LUME_SIGNING_ENDPOINT` | Azure 账户所在区域的签名 URL，例如 `https://eus.codesigning.azure.net` |
-| `LUME_SIGNING_ACCOUNT` | Artifact Signing 账户名称 |
-| `LUME_SIGNING_PROFILE` | **Public Trust** 证书配置名称 |
-| `LUME_RELEASE_SIGNER_SUBJECT` | 证书的完整 Subject DN，按 Windows 读取到的顺序、大小写及标点填写 |
-| `LUME_RELEASE_SIGNER_PROFILE_EKU` | 可选。Azure 证书配置专用的 EKU OID |
+```powershell
+pwsh -NoProfile -File .\native-rebuild\tools\signing\Watch-ReleaseSigning.ps1 `
+  -CertificateThumbprint '<CA 代码签名证书的完整指纹>' `
+  -TimestampUrl '<CA 的 RFC 3161 时间戳 URL>'
+```
 
-发布步骤使用 GitHub 自动生成的 `GITHUB_TOKEN`。它在托管作业结束后失效，最长 6 小时，每次运行自动更新。Azure OIDC 使用联邦凭据，仓库无需保存客户端密码、PFX 或签名私钥。Azure 自动轮换证书，签名使用 RFC 3161 时间戳。发布者身份验证需按 Azure 的有效期续期。 [GitHub 令牌生命周期](https://docs.github.com/en/actions/concepts/security/github_token) · [Azure 证书生命周期](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management)
+保持本机进程运行即可定期检查新的待签名版本。要配置登录后自动启动，在同一条命令末尾添加 `-InstallAtLogon`。脚本验证证书后会为当前 Windows 用户注册登录计划任务。运行日志保存在仓库下的 `build-artifacts/release-signing/service.log`。签名机通过出站连接工作，无需注册 GitHub 自托管运行器或开放公网端口。请在签名证书或 GitHub 凭据到期时更新。
 
-- 补发 `v1.1.11` 时，在 **Actions → Build and sign Windows x64 installer → Run workflow** 中选择 `main`，填写 `release_tag=v1.1.11`。成功后会将 `LUME-1.1.11.exe` 添加到现有的 Release。
-- 如需在推送 `v*` 标签时自动签名，先用仓库规则集限制发布标签的创建、更新和删除，仅授权可信的发布维护者，再将 `v*` 标签加入 `release-signing` 环境的部署规则。对首次推送的标签，工作流会生成附带签名安装包的 Release 草稿。安装器、卸载器和项目自身的可执行文件通过签名及安装验证后，发布步骤才可上传。同名附件内容不同时，流程会停止。 [仓库规则集](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)
+补发 `v1.1.11` 时，可以使用仍在有效期内的成功构建。在以上命令末尾添加 `-RunId <Actions 运行 ID> -Once`，运行 ID 可从 Actions 运行页面的 URL 取得。如果产物已过期，从 `main` 手动运行工作流，填写 `release_tag=v1.1.11`。
 
 ## 5. 重新生成音乐特效包（可选）
 
