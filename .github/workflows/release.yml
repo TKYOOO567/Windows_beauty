@@ -1,10 +1,10 @@
-name: Build Windows x64 installer
+name: Build Windows x64 release input
 
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Existing tag to build and attach to its Release (for example v1.1.11). Leave empty to build only.'
+        description: 'Existing tag to compile for local signing (for example v1.1.11). Leave empty for a build check.'
         type: string
         required: false
   push:
@@ -16,10 +16,6 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    outputs:
-      tag: ${{ steps.source.outputs.tag }}
-      commit: ${{ steps.version.outputs.commit }}
-      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Select source
         id: source
@@ -30,6 +26,7 @@ jobs:
           $tag = if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_EVENT_NAME -eq 'push') {
             $env:GITHUB_REF_NAME
           } else {
+            if ($env:GITHUB_REF -cne 'refs/heads/main') { throw 'Run manual release builds from main.' }
             $env:REQUESTED_TAG
           }
           if ($tag -and $tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
@@ -39,21 +36,12 @@ jobs:
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "ref=$ref" >> $env:GITHUB_OUTPUT
 
-      - name: Check out installer recipe
-        uses: actions/checkout@v7
-        with:
-          path: recipe
-          persist-credentials: false
-          sparse-checkout: |
-            native-rebuild/packaging/WindowsBeautySetup.iss
-            native-rebuild/packaging/installer-languages/ChineseSimplified.isl
-          sparse-checkout-cone-mode: false
-
       - name: Check out application source
         uses: actions/checkout@v7
         with:
           path: source
           ref: ${{ steps.source.outputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Read application version
@@ -72,6 +60,8 @@ jobs:
           }
           $commit = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Could not identify the checked-out commit' }
+          git merge-base --is-ancestor $commit refs/remotes/origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'The release source must be in the history of main.' }
           "version=$version" >> $env:GITHUB_OUTPUT
           "commit=$commit" >> $env:GITHUB_OUTPUT
 
@@ -84,28 +74,18 @@ jobs:
           cmake --preset windows-release || exit /b 1
           cmake --build --preset windows-release --parallel 4 --target LumeShell LumeLauncher LumeMusicHost LumeIconHost
 
-      - name: Build and smoke-test installer
+      - name: Stage application for local signing
+        if: steps.source.outputs.tag != ''
         shell: pwsh
         env:
+          RELEASE_TAG: ${{ steps.source.outputs.tag }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          SOURCE_COMMIT: ${{ steps.version.outputs.commit }}
         run: |
-          $tool = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
-          $inno = Join-Path $env:RUNNER_TEMP 'inno-compiler'
-          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $tool
-          $expected = 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C'
-          if ((Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash -ne $expected) {
-            throw 'Inno Setup download hash mismatch'
-          }
-          $toolRun = Start-Process -FilePath $tool -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$inno`"" -Wait -PassThru -WindowStyle Hidden
-          $compiler = Join-Path $inno 'ISCC.exe'
-          if ($toolRun.ExitCode -ne 0 -or !(Test-Path -LiteralPath $compiler -PathType Leaf)) {
-            throw "Could not install the Inno Setup compiler (exit $($toolRun.ExitCode))"
-          }
-
           $build = 'source/build-artifacts/native-rebuild/release'
-          $stage = Join-Path $env:RUNNER_TEMP 'windows-beauty-payload'
-          $out = Join-Path $env:GITHUB_WORKSPACE 'dist'
-          New-Item -ItemType Directory -Path $stage, $out | Out-Null
+          $inputDir = Join-Path $env:RUNNER_TEMP 'lume-release-input'
+          $stage = Join-Path $inputDir 'payload'
+          New-Item -ItemType Directory -Path $stage | Out-Null
           $files = @(
             'LumeShell.exe', 'LumeLauncher.exe', 'LumeMusicHost.exe', 'LumeIconHost.exe',
             'LumeGlass.dll', 'LumeGlass.NOTICE', 'WebView2Loader.dll',
@@ -120,81 +100,19 @@ jobs:
           }
           Copy-Item -LiteralPath 'source/LICENSE', 'source/THIRD-PARTY.md', 'source/native-rebuild/licenses' -Destination $stage -Recurse
 
-          $recipe = Join-Path $env:GITHUB_WORKSPACE 'recipe/native-rebuild/packaging/WindowsBeautySetup.iss'
-          & $compiler "/DPayloadDir=$stage" "/DReleaseVersion=$env:RELEASE_VERSION" "/DOutputDir=$out" $recipe
-          $installer = Join-Path $out "WindowsBeauty-Setup-$env:RELEASE_VERSION-x64.exe"
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $installer -PathType Leaf)) {
-            throw 'Inno Setup did not produce the installer'
-          }
+          @{
+            version = $env:RELEASE_VERSION
+            tag = $env:RELEASE_TAG
+            commit = $env:SOURCE_COMMIT
+            runId = $env:GITHUB_RUN_ID
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $inputDir 'source.json') -Encoding utf8
 
-          $installed = Join-Path $env:RUNNER_TEMP 'windows-beauty-smoke-test'
-          $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$installed`"" -Wait -PassThru -WindowStyle Hidden
-          if ($install.ExitCode -ne 0) { throw "Installer smoke test exited with $($install.ExitCode)" }
-          foreach ($file in Get-ChildItem -LiteralPath $stage -File -Recurse) {
-            $relative = [IO.Path]::GetRelativePath($stage, $file.FullName)
-            $installedFile = Join-Path $installed $relative
-            if (!(Test-Path -LiteralPath $installedFile -PathType Leaf) -or
-                (Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $installedFile).Hash) {
-              throw "Installed file missing or different: $relative"
-            }
-          }
-
-      - uses: actions/upload-artifact@v7
+      - name: Upload application for local signing
+        if: steps.source.outputs.tag != ''
+        uses: actions/upload-artifact@v7
         with:
-          path: dist/WindowsBeauty-Setup-${{ steps.version.outputs.version }}-x64.exe
-          archive: false
+          name: windows-x64-signing-input
+          path: ${{ runner.temp }}/lume-release-input/
+          include-hidden-files: true
           if-no-files-found: error
-
-  release:
-    needs: build
-    if: needs.build.outputs.tag != ''
-    runs-on: ubuntu-latest
-    concurrency:
-      group: windows-installer-${{ needs.build.outputs.tag }}
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: WindowsBeauty-Setup-${{ needs.build.outputs.version }}-x64.exe
-          path: dist
-
-      - name: Attach installer to release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build.outputs.tag }}
-          SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
-          RELEASE_VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          tag_ref="refs/tags/$RELEASE_TAG"
-          refs=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "$tag_ref" "$tag_ref^{}")
-          tag_commit=$(awk -v tag="$tag_ref" '$2 == tag { plain = $1 } $2 == tag "^{}" { peeled = $1 } END { print (peeled == "" ? plain : peeled) }' <<< "$refs")
-          if [[ "$tag_commit" != "$SOURCE_COMMIT" ]]; then
-            echo "The tag moved while the installer was building."
-            exit 1
-          fi
-
-          installer="dist/WindowsBeauty-Setup-$RELEASE_VERSION-x64.exe"
-          if ! assets=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets 2>release-view.log); then
-            if [[ "$GITHUB_EVENT_NAME" == 'push' ]] && grep -Fxq 'release not found' release-view.log; then
-              gh release create "$RELEASE_TAG" "$installer" --repo "$GITHUB_REPOSITORY" \
-                --verify-tag --draft --title "Windows Beauty $RELEASE_TAG" --generate-notes
-              exit 0
-            fi
-            cat release-view.log >&2
-            exit 1
-          fi
-
-          existing=$(jq -r --arg name "${installer##*/}" '.assets[] | select(.name == $name) | .digest // "unknown"' <<< "$assets")
-          if [[ -n "$existing" ]]; then
-            digest="sha256:$(sha256sum "$installer" | awk '{print $1}')"
-            if [[ "$digest" != "$existing" ]]; then
-              echo "A different installer already exists for $RELEASE_TAG."
-              exit 1
-            fi
-            echo 'The release already contains this installer.'
-            exit 0
-          fi
-          gh release upload "$RELEASE_TAG" "$installer" --repo "$GITHUB_REPOSITORY"
+          retention-days: 14
