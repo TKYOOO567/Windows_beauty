@@ -2,6 +2,7 @@
 #include "platform/windows/dynamic_island/off_work_voice_captions.h"
 #include "apps/shell/island_notification_preferences.h"
 #include "apps/shell/island_tools_preferences.h"
+#include "apps/shell/widget_session_common.h"
 #include "core/widget/widget_preferences_store.h"
 #include "platform/windows/local_settings_file_store.h"
 #include "platform/windows/text_util.h"
@@ -409,7 +410,8 @@ struct DynamicIslandSession::Impl {
         const auto dot=path.rfind(".json");
         return dot!=std::string::npos&&dot+5==path.size()?path.substr(0,dot)+"-display.json":path+".display";
     }
-    static const char* MaterialName(IslandMaterial value){return value==IslandMaterial::Liquid?"liquid-glass":value==IslandMaterial::Frosted?"frosted-glass":"none";}
+    static const char* MaterialName(IslandMaterial value){return value==IslandMaterial::Liquid?"liquid-glass":
+        value==IslandMaterial::Frosted?"frosted-glass":value==IslandMaterial::Gaussian?"gaussian-glass":"none";}
     static const char* SizeName(IslandSize size){return size==IslandSize::Small?"small":size==IslandSize::Large?"large":"standard";}
     static const char* ShapeName(IslandShape shape){return shape==IslandShape::Standard?"standard":"capsule";}
     static const char* CalendarStyleName(IslandCalendarStyle style){return style==IslandCalendarStyle::ChineseAlmanac?"chinese-almanac":"default";}
@@ -473,6 +475,7 @@ struct DynamicIslandSession::Impl {
         const auto material=json.value("material",std::string{});
         if(material=="liquid-glass")display.material=IslandMaterial::Liquid;
         else if(material=="frosted-glass")display.material=IslandMaterial::Frosted;
+        else if(material=="gaussian-glass")display.material=IslandMaterial::Gaussian;
         else if(material=="none")display.material=IslandMaterial::None;
         const auto shape=json.find("shape");
         if(shape!=json.end()&&shape->is_string()) {
@@ -903,6 +906,7 @@ struct DynamicIslandSession::Impl {
         const auto json=nlohmann::json{{"version",1},{"type","dynamicIsland-state"},
             {"enabled",prefs.enabled},{"running",window.Handle()!=nullptr},{"locked",prefs.locked},
             {"expanded",Expanded()},{"focusing",model.Focusing()},{"finished",model.Finished()},
+            {"textColor",prefs.textColor<0?std::string{}:lume::text::Utf8(widget_session::ColorText(prefs.textColor))},
             {"screen",display.screen<0?PrimaryScreen():display.screen},{"screens",std::move(ids)},
             {"remaining",model.RemainingSeconds()},{"hideFullscreen",display.hideFullscreen},
             {"topmost",display.topmost},{"hover",display.hoverExpand},{"autoHide",display.autoHide},{"size",SizeName(display.size)},
@@ -1060,7 +1064,7 @@ struct DynamicIslandSession::Impl {
             previewActive=true;SyncWeatherConsumer(prefs.enabled);
             RefreshWeather();
             if(!previewRenderer)previewRenderer=std::make_unique<IslandPreviewRenderer>();
-            const auto foreground=window.Preview(ReleasedDisplay(display),expanded,1.f/30);
+            const auto foreground=window.Preview(ReleasedDisplay(display),expanded,1.f/30,prefs.textColor);
             const auto frame=previewRenderer->Render(foreground,ReleasedDisplay(display),options.previewWallpaper?options.previewWallpaper():std::wstring{});
             const auto image=IslandPreviewRenderer::JpegDataUrl(frame);
             const auto readings=nlohmann::json::parse(window.CompactReadings());
@@ -1129,6 +1133,7 @@ struct DynamicIslandSession::Impl {
         case PageCommand::IslandBounceSubtle:case PageCommand::IslandBounceNormal:case PageCommand::IslandBounceBouncy:
         case PageCommand::IslandSizeSmall:case PageCommand::IslandSizeStandard:case PageCommand::IslandSizeLarge:
         case PageCommand::IslandMaterialNone:case PageCommand::IslandMaterialLiquid:case PageCommand::IslandMaterialFrosted:
+        case PageCommand::IslandMaterialGaussian:
         case PageCommand::IslandClockSimple:case PageCommand::IslandClockProgress:
         case PageCommand::IslandClockDigital:case PageCommand::IslandClockDate:
         case PageCommand::IslandClockFlip:case PageCommand::IslandClockPixel:
@@ -1157,6 +1162,7 @@ struct DynamicIslandSession::Impl {
             case PageCommand::IslandMaterialNone:value.material=IslandMaterial::None;break;
             case PageCommand::IslandMaterialLiquid:value.material=IslandMaterial::Liquid;break;
             case PageCommand::IslandMaterialFrosted:value.material=IslandMaterial::Frosted;break;
+            case PageCommand::IslandMaterialGaussian:value.material=IslandMaterial::Gaussian;break;
             case PageCommand::IslandShapeStandard:value.shape=IslandShape::Standard;break;
             case PageCommand::IslandShapeCapsule:value.shape=IslandShape::Capsule;break;
             case PageCommand::IslandClockSimple:value.clockStyle=IslandClockStyle::Simple;break;
@@ -1210,6 +1216,11 @@ void DynamicIslandSession::SetToolsVisible(bool visible){impl_->SetToolsVisible(
 std::wstring DynamicIslandSession::NotificationsState()const{return impl_->NotificationsState();}
 void DynamicIslandSession::PollNotifications(){impl_->PollNotifications();}
 std::wstring DynamicIslandSession::State()const{return impl_->State();}
+std::wstring DynamicIslandSession::SetTextColor(int color){
+    if(color<-1||color>0xffffff||impl_->stopped)return impl_->State();
+    auto next=impl_->prefs;next.textColor=color;
+    return impl_->State(true,next.textColor==impl_->prefs.textColor||impl_->Commit(next));
+}
 void DynamicIslandSession::Update(dynamic_island::Media media){
     if(impl_->stopped)return;
     // Keep a Windows media session on screen while Lume has nothing to play.

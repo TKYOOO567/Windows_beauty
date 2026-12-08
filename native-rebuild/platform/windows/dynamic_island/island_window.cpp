@@ -801,7 +801,7 @@ struct IslandWindow::Impl {
         LumeMaterialParameters p{};
         p.size = sizeof(p);
         p.owner = hwnd;
-        p.frosted = display.material == IslandMaterial::Frosted;
+        p.frosted = display.material == IslandMaterial::Gaussian ? LumeMaterialGaussianGlass : display.material == IslandMaterial::Frosted ? 1u : 0u;
         p.opticalProfile = 5u; // One continuous capsule-to-attached outline.
         p.studioScope = lume::platform::windows::glass_scope::DynamicIsland;
         p.islandShape=std::clamp(shape.x,0.f,1.f);
@@ -2628,7 +2628,8 @@ struct IslandWindow::Impl {
             canvasWidth=std::max(canvasWidth,std::min(CanvasWidth,std::ceil(contentWidth*1.18f)));
             canvasHeight=std::max(canvasHeight,std::min(CanvasHeight,std::ceil(contentHeight*1.18f)));
         }
-        if (!canvas->Begin(canvasWidth,canvasHeight,CanvasDpi())) return false;
+        const auto textColor=prefs.textColor<0?std::nullopt:std::optional{static_cast<std::uint32_t>(prefs.textColor)};
+        if (!canvas->Begin(canvasWidth,canvasHeight,CanvasDpi(),textColor)) return false;
         if (view.media.artwork != coverKey) {
             coverKey = view.media.artwork;
             cover = DecodeArtwork(coverKey);
@@ -3741,7 +3742,7 @@ HWND IslandWindow::Handle() const { return impl_->hwnd; }
 bool IslandWindow::Expanded() const { return impl_->expanded; }
 bool IslandWindow::Shown() const { return impl_->hwnd && impl_->visible; }
 WidgetBitmap IslandWindow::Frame() const { return impl_->bitmap; }
-IslandPreviewFrame IslandWindow::Preview(const IslandDisplay& display,bool expanded,float advanceSeconds) {
+IslandPreviewFrame IslandWindow::Preview(const IslandDisplay& display,bool expanded,float advanceSeconds,int textColor) {
     if(!impl_->preview) {
         impl_->preview=std::make_unique<Impl>(impl_->instance,Act{});
         auto& sample=impl_->preview->view.media;
@@ -3775,8 +3776,8 @@ IslandPreviewFrame IslandWindow::Preview(const IslandDisplay& display,bool expan
     p.view.time=time;p.today=Today();p.todos.forDay=impl_->todos.forDay;
     p.view.remaining=impl_->view.remaining;p.view.focusing=impl_->view.focusing;p.view.finished=impl_->view.finished;
     if(!p.canvas)p.canvas=std::make_unique<WidgetCanvas>();
-    p.display=display;p.dpi=96;p.page=IslandPage::Music;p.mediaAt=GetTickCount64();
-    p.expanded=expanded;p.hovered=false;p.suppressed=false;p.pageFade.Snap(1);p.tuck.Snap(0);
+    p.display=display;p.dpi=96;p.page=IslandPage::Music;p.mediaAt=GetTickCount64();p.prefs.textColor=textColor;
+    p.expanded=expanded;p.hovered=false;p.pageFade.Snap(1);p.tuck.Snap(0);
     const bool first=!p.sampleRendering;
     p.sampleRendering=true;
     p.Targets();p.previewScale.target=Scale(display.size);

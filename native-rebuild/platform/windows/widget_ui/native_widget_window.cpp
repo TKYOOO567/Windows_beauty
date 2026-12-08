@@ -164,7 +164,8 @@ struct NativeWidgetWindow::State {
     bool Paint(){
         if(!window||!canvas||stopping)return false;
         const auto w=Width(),h=Height();
-        if(!canvas->Begin(w,h,dpi))return false;
+        const auto textColor=prefs.textColor<0?std::nullopt:std::optional{static_cast<std::uint32_t>(prefs.textColor)};
+        if(!canvas->Begin(w,h,dpi,textColor))return false;
         // Where a layered window takes the mouse is decided here, by alpha:
         // a widget catches clicks on its visible body and nowhere else.
         // A tiny transparent hit surface permits dragging between foreground
@@ -220,9 +221,10 @@ struct NativeWidgetWindow::State {
     }
     void UpdateMaterial(){
         if(!window||stopping)return;
-        if(prefs.solid||prefs.transparent||!ports.glass){if(material.State()!=WidgetMaterialState::Detached)material.Detach();return;}
-        LumeMaterialParameters p{};p.size=sizeof(p);p.owner=window;p.frosted=prefs.frosted?1u:0u;
-        p.opticalProfile=prefs.frosted?1u:6u;p.lightForeground=1;p.studioScope=ports.glassScope;
+        if(prefs.solid||prefs.transparent||(!ports.glass&&!prefs.gaussian)){if(material.State()!=WidgetMaterialState::Detached)material.Detach();return;}
+        LumeMaterialParameters p{};p.size=sizeof(p);p.owner=window;
+        p.frosted=prefs.gaussian?LumeMaterialGaussianGlass:prefs.frosted?1u:0u;
+        p.opticalProfile=p.frosted?1u:6u;p.lightForeground=1;p.studioScope=ports.glassScope;
         p.cornerRadius=CornerRadius(Width(),Height());
         if(ports.revealBounds)if(const auto pane=ports.revealBounds(Width(),Height())){
             p.lensOverride=1;p.lensX=pane->x;p.lensY=pane->y;p.lensWidth=pane->width;p.lensHeight=pane->height;

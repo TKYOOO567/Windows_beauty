@@ -15,6 +15,7 @@ std::optional<calendar::Action> CalendarActionForPage(PageCommand command) {
     case PageCommand::CalendarRemaining: return calendar::Action{A::SelectTheme,static_cast<int>(calendar::Theme::Remaining)};
     case PageCommand::CalendarLiquidGlass: return calendar::Action{A::Material,static_cast<int>(calendar::Material::LiquidGlass)};
     case PageCommand::CalendarFrostedGlass: return calendar::Action{A::Material,static_cast<int>(calendar::Material::FrostedGlass)};
+    case PageCommand::CalendarGaussianGlass: return calendar::Action{A::Material,static_cast<int>(calendar::Material::GaussianGlass)};
     case PageCommand::CalendarSolid: return calendar::Action{A::Material,static_cast<int>(calendar::Material::Solid)};
     case PageCommand::CalendarMaterialNone: return calendar::Action{A::Material,static_cast<int>(calendar::Material::None)};
     case PageCommand::CalendarReset: return calendar::Action{A::Reset};
@@ -54,10 +55,11 @@ std::wstring CalendarPageState(const calendar::CalendarController& controller,
     case CalendarPageResult::Cancelled: outcome=L"cancelled";break;
     }
     const bool saved=result==CalendarPageResult::Applied && !*error;
+    const auto material=calendar::MaterialName(p.MaterialChoice());
     // Every string comes from a fixed enum or validated hexadecimal formatter.
     return std::wstring(L"{\"version\":1,\"type\":\"calendar-settings\",\"calendar\":{\"enabled\":") + boolean(p.enabled) +
         L",\"theme\":\"" + [&]{const auto name=calendar::ThemeName(p.theme);return std::wstring(name.begin(),name.end());}() +
-        L"\",\"material\":\"" + (p.MaterialChoice()==calendar::Material::None?L"none":p.MaterialChoice()==calendar::Material::FrostedGlass?L"frosted-glass":p.MaterialChoice()==calendar::Material::Solid?L"solid":L"liquid-glass") +
+        L"\",\"material\":\"" + std::wstring(material.begin(),material.end()) +
         L"\",\"textColor\":\"" + rgba(p.TextColor(),{0xffffff,255}) + L"\",\"highlightColor\":\"" + rgba(p.HighlightColor(),{0x0a84ff,255}) +
         L"\",\"panelColor\":\"" + rgba(p.PanelColor(),{0x2c2c2e,255}) +
         L"\",\"locked\":" + boolean(p.locked) + L",\"running\":" + boolean(controller.Running()) +

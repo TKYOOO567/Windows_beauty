@@ -14,6 +14,16 @@ int main(){
     Expect(Encode(prefs,text,limits)&&Decode(text,decoded,limits)&&decoded.x==-1200&&decoded.locked&&decoded.frosted,"negative monitor coordinates survive");
     const auto saved=decoded;
     {
+        auto appearance=Defaults(limits);std::string value;Preferences restored;
+        appearance.gaussian=true;appearance.textColor=0x3162a4;
+        Expect(Encode(appearance,value,limits)&&Decode(value,restored,limits)&&
+            std::string(MaterialName(restored))=="gaussian-glass"&&restored.textColor==0x3162a4,
+            "Gaussian glass and text color survive a settings roundtrip");
+        Expect(saved.textColor==-1&&!saved.gaussian,"legacy widget settings preserve style colors");
+        appearance.textColor=0x1000000;
+        Expect(!Encode(appearance,value,limits),"text color must fit the RGB range");
+    }
+    {
         auto custom=Defaults(limits);custom.width=393;custom.height=307;custom.x=-937;custom.y=219;
         custom.placed=true;custom.enabled=false;custom.locked=false;custom.frosted=false;
         custom.solid=true;custom.panelColor=0x123456;std::string value;Preferences restored;

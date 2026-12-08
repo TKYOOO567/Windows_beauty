@@ -24,6 +24,7 @@ public:
     bool Restore();
     void SetMaterialSelectionHandler(MaterialSelectionHandler);
     std::optional<std::wstring> HandlePage(ui::PageCommand);
+    std::wstring SetTextColor(int);
     std::wstring State()const;
     bool Running()const;
     HWND Handle()const;

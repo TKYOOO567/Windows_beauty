@@ -83,12 +83,19 @@ struct MaterialMenu {
     UINT selected = 8;
     UINT noneCommand = 0;
     bool offersSolid = false;
+    bool offersGaussian = false;
     static MaterialMenu Glass(bool frosted) { return {frosted ? 9u : 8u}; }
     static MaterialMenu Widget(bool frosted, bool none, UINT command = 7) {
         return {none ? command : frosted ? 9u : 8u, command};
     }
     static MaterialMenu Calendar(bool frosted, bool solid, bool none) {
         return {none ? 7u : solid ? 20u : frosted ? 9u : 8u, 7, true};
+    }
+    MaterialMenu WithGaussian(bool active) const {
+        auto result = *this;
+        result.offersGaussian = true;
+        if (active) result.selected = LumeWidgetMenu::GaussianMaterialCommand;
+        return result;
     }
 };
 
@@ -206,6 +213,7 @@ void AddMaterialItems(MenuState* state)
     add(L"液态玻璃", 8);
     add(L"磨砂玻璃", 9);
     if (material.noneCommand) add(L"无材质", material.noneCommand);
+    if (material.offersGaussian) add(L"高斯模糊玻璃", LumeWidgetMenu::GaussianMaterialCommand);
 }
 
 void AddCalendarThemeItems(MenuState* state)
@@ -1043,7 +1051,7 @@ UINT LumeWidgetMenu::ShowRadial(HWND owner, POINT position, bool frosted, bool n
     };
     return ShowPopup(owner, position, MenuKind::Root, 0, 0, 100, false, &items, MaterialMenu::Widget(frosted,none));
 }
-UINT LumeWidgetMenu::ShowOrganizer(HWND owner,POINT position,bool collapsed,bool list,bool frosted,bool locked,bool canDelete,bool canRemove,bool none)
+UINT LumeWidgetMenu::ShowOrganizer(HWND owner,POINT position,bool collapsed,bool list,bool frosted,bool locked,bool canDelete,bool canRemove,bool none,bool gaussian)
 {
     std::vector<MenuItem> items{
         {L"显示方式",0,MenuKind::OrganizerDisplay,MenuIcon::Size},
@@ -1057,7 +1065,7 @@ UINT LumeWidgetMenu::ShowOrganizer(HWND owner,POINT position,bool collapsed,bool
         {L"锁定位置",12,MenuKind::Root,MenuIcon::Lock,false,locked},
         {L"关闭组件",1,MenuKind::Root,MenuIcon::Close}
     });
-	return ShowPopup(owner,position,MenuKind::Root,0,0,100,false,&items,MaterialMenu::Widget(frosted,none,OrganizerMaterialNone),0,0,false,Scope::Desktop,{collapsed,list,canDelete,canRemove});
+	return ShowPopup(owner,position,MenuKind::Root,0,0,100,false,&items,MaterialMenu::Widget(frosted,none,OrganizerMaterialNone).WithGaussian(gaussian),0,0,false,Scope::Desktop,{collapsed,list,canDelete,canRemove});
 }
 
 UINT LumeWidgetMenu::ShowItems(HWND owner, POINT position, const std::vector<Action>& actions, bool compact, Scope scope)
@@ -1070,17 +1078,19 @@ UINT LumeWidgetMenu::ShowItems(HWND owner, POINT position, const std::vector<Act
     return ShowPopup(owner, position, MenuKind::Root, 0, 0, 100, false, &items, {}, 0, 0, compact, scope);
 }
 
-UINT LumeWidgetMenu::ShowNotes(HWND owner, POINT position, bool frosted, bool locked)
+UINT LumeWidgetMenu::ShowNotes(HWND owner, POINT position, bool frosted, bool locked, bool gaussian, bool customText)
 {
     std::vector<MenuItem> items {
         { L"新建便签", 3, MenuKind::Root, MenuIcon::Create },
         { L"材质设置", 0, MenuKind::Material, MenuIcon::Material },
+        { L"文字颜色", NotesTextColorCommand, MenuKind::Root, MenuIcon::Color },
+        { L"恢复默认文字颜色", NotesResetTextColorCommand, MenuKind::Root, MenuIcon::Reset, false, false, customText },
         { L"", 0, MenuKind::Root, MenuIcon::None, true },
         { L"打开设置", 11, MenuKind::Root, MenuIcon::Settings },
         { L"锁定位置", 12, MenuKind::Root, MenuIcon::Lock, false, locked },
         { L"关闭便签", 1, MenuKind::Root, MenuIcon::Close }
     };
-    return ShowPopup(owner, position, MenuKind::Root, 0, 0, 100, false, &items, MaterialMenu::Glass(frosted));
+    return ShowPopup(owner, position, MenuKind::Root, 0, 0, 100, false, &items, MaterialMenu::Glass(frosted).WithGaussian(gaussian));
 }
 
 namespace {

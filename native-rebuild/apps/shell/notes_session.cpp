@@ -1,7 +1,10 @@
 #include "apps/shell/notes_session.h"
+#include "apps/shell/widget_session_common.h"
 #include "core/widget/widget_preferences_store.h"
 #include "platform/windows/local_settings_file_store.h"
 #include "platform/windows/notes/notes_page_window.h"
+#include "platform/windows/text_util.h"
+#include "platform/windows/widget_ui/LumeWidgetMenu.h"
 #include "vendor/nlohmann/json.hpp"
 #include <algorithm>
 #include <set>
@@ -172,13 +175,17 @@ struct NotesSession::Impl {
             Broadcast(); return;
         }
         const auto request = materialSelection;
-        if (request && (command == 8 || command == 9)) {
-            request({NativeMaterialTarget::Note, command == 9, id, found->second->window.Handle()});
+        const bool gaussian = command == LumeWidgetMenu::GaussianMaterialCommand;
+        if (request && (command == 8 || command == 9 || gaussian)) {
+            request({NativeMaterialTarget::Note, command == 9, id, found->second->window.Handle(), gaussian});
             return;
         }
         auto value = found->second->window.Bounds();
-        if (command == 8) value.frosted = false;
-        else if (command == 9) value.frosted = true;
+        if (command == 8 || command == 9 || gaussian) {
+            value.frosted = command == 9;
+            value.gaussian = gaussian;
+            value.transparent = value.solid = false;
+        }
         else if (command == 12) value.locked = !value.locked;
         else if (command == 10) {
             const auto x = value.x, y = value.y;
@@ -199,6 +206,8 @@ struct NotesSession::Impl {
         // the requested material on the latest committed note preferences.
         auto value = item->preferences;
         value.frosted = request.frosted;
+        value.gaussian = request.gaussian;
+        value.transparent = value.solid = false;
         DesktopPreferences(request.id, value);
         return State();
     }
@@ -224,6 +233,7 @@ struct NotesSession::Impl {
             config.noteId = item.id; config.preferences = item.preferences; config.edit = item.id == editId || item.id == editOnOpen;
             config.menu = [this, id = item.id](UINT command) { DesktopMenu(id, command); };
             config.boundsChanged = [this, id = item.id](widget::Preferences bounds) { DesktopPreferences(id, bounds); };
+            config.textColorChanged = [this, id = item.id](int color) { SetTextColor(color, id); };
             auto *host = &entry->window;
             ok = host->Open(instance, [this, id = item.id, host](const std::wstring &message) { Dispatch(message, id, *host); },
                             [this, id = item.id] { DesktopClosed(id); }, options.webviewProfile, std::move(config)) && ok;
@@ -281,6 +291,31 @@ struct NotesSession::Impl {
         applying = false;
         return ok;
     }
+    std::wstring SetTextColor(int color, std::string_view id) {
+        if (stopped || applying || !restored || color < -1 || color > 0xffffff) return State();
+        const auto target = id.empty() ? state.pinnedId : std::string(id);
+        bool saved = false;
+        if (target.empty()) {
+            auto next = prefs;
+            next.textColor = color;
+            saved = next.textColor == prefs.textColor || Apply(next);
+        } else {
+            auto candidate = state;
+            const auto item = std::find_if(candidate.desktopNotes.begin(), candidate.desktopNotes.end(),
+                [&](const auto &note) { return note.id == target; });
+            if (item == candidate.desktopNotes.end()) return State();
+            if (item->preferences.textColor == color) return State("applied", {}, true);
+            item->preferences.textColor = color;
+            const auto appearance = item->preferences;
+            saved = Commit(std::move(candidate));
+            if (saved) {
+                const auto entry = desktops.find(target);
+                if (entry != desktops.end()) entry->second->window.Configure(appearance);
+            }
+        }
+        Notify();
+        return State("applied", {}, saved);
+    }
     std::wstring State(const char *result = "snapshot", const std::string &savedId = {}, bool saved = false) const {
         Json list = Json::array();
         for (const auto &note : state.notes)
@@ -297,13 +332,17 @@ struct NotesSession::Impl {
                                                                      : "loaded";
         Json desktopIds = Json::array();
         for (const auto &item : state.desktopNotes) desktopIds.push_back(item.id);
+        const auto pinned = std::find_if(state.desktopNotes.begin(), state.desktopNotes.end(),
+            [&](const auto &note) { return note.id == state.pinnedId; });
+        const auto &appearance = pinned == state.desktopNotes.end() ? prefs : pinned->preferences;
         return Ascii(Json{{"version", 1},
                           {"type", "notes-state"},
                           {"enabled", prefs.enabled},
                           {"running", Running()},
                           {"windowOpen", page.IsOpen()},
                           {"locked", prefs.locked},
-                          {"material", prefs.frosted ? "frosted-glass" : "liquid-glass"},
+                          {"material", appearance.gaussian ? "gaussian-glass" : appearance.frosted ? "frosted-glass" : "liquid-glass"},
+                          {"textColor", appearance.textColor < 0 ? std::string{} : lume::text::Utf8(widget_session::ColorText(appearance.textColor))},
                           {"loadStatus", loadStatus},
                           {"error", error},
                           {"pinnedId", state.pinnedId},
@@ -396,6 +435,7 @@ struct NotesSession::Impl {
             candidate.desktopLayoutKnown = true;
             auto desktop = widget::Defaults(Limits);
             desktop.enabled = true;
+            desktop.textColor = prefs.textColor;
             desktop.placed = false;
             POINT cursor{}; GetCursorPos(&cursor);
             desktop.x = cursor.x + 24; desktop.y = cursor.y + 24; desktop.placed = true;
@@ -586,6 +626,7 @@ std::optional<std::vector<std::wstring>> NotesSession::HandleMessage(const std::
 bool NotesSession::Active() const { return impl_->Running() || impl_->page.IsOpen(); }
 bool NotesSession::OpenWindow() { return impl_->OpenWindow(); }
 std::wstring NotesSession::State() const { return impl_->State(); }
+std::wstring NotesSession::SetTextColor(int color, std::string_view id) { return impl_->SetTextColor(color, id); }
 bool NotesSession::Running() const { return impl_->Running(); }
 HWND NotesSession::Handle() const { return impl_->Handle(); }
 const notes::NotesState &NotesSession::Snapshot() const { return impl_->state; }

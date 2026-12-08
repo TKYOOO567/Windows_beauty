@@ -3,6 +3,7 @@
 #include "core/widget/widget_preferences_store.h"
 #include "platform/windows/material/widget_material_runtime.h"
 #include "platform/windows/widget_ui/native_widget_window.h"
+#include <cstdio>
 #include <cwchar>
 #include <optional>
 #include <string>
@@ -30,6 +31,12 @@ inline std::wstring ColorText(int rgb) {
     swprintf_s(text, L"#%06x", static_cast<unsigned>(rgb) & 0xffffffu);
     return text;
 }
+inline std::string TextColorString(int rgb) {
+    if (rgb < 0) return {};
+    char text[8]{};
+    std::snprintf(text, sizeof(text), "#%06x", static_cast<unsigned>(rgb) & 0xffffffu);
+    return text;
+}
 struct StateFields {
     const char* type;
     bool enabled, running, locked;
@@ -40,14 +47,15 @@ struct StateFields {
     int width, height;
     bool applied, saved;
 };
-inline std::wstring StateJson(const StateFields& f) {
+inline std::wstring StateJson(const StateFields& f, std::optional<int> textColor = {}) {
     const auto wide = [](const char* text) { return std::wstring(text, text + std::char_traits<char>::length(text)); };
     return L"{\"version\":1,\"type\":\"" + wide(f.type) + L"-state\",\"enabled\":" + (f.enabled ? L"true" : L"false") +
         L",\"running\":" + (f.running ? L"true" : L"false") + L",\"locked\":" + (f.locked ? L"true" : L"false") +
         L",\"material\":\"" + wide(f.material) + L"\",\"materialStatus\":\"" + wide(MaterialStatusName(f.materialState)) +
         L"\",\"loadStatus\":\"" + wide(LoadStatusName(f.loadState)) + L"\",\"error\":\"" + f.error + L"\",\"width\":" +
         std::to_wstring(f.width) + L",\"height\":" + std::to_wstring(f.height) + L",\"result\":\"" +
-        (f.applied ? L"applied" : L"snapshot") + L"\",\"saved\":" + (f.saved ? L"true" : L"false") + L"}";
+        (f.applied ? L"applied" : L"snapshot") + L"\",\"saved\":" + (f.saved ? L"true" : L"false") +
+        (textColor ? L",\"textColor\":\"" + (*textColor < 0 ? std::wstring{} : ColorText(*textColor)) + L"\"" : std::wstring{}) + L"}";
 }
 
 // The preferences a menu action asks for. Settings and Refresh change nothing
@@ -60,10 +68,10 @@ inline std::optional<widget::Preferences> ActionPreferences(platform::windows::W
     switch (action) {
         case WidgetAction::Close: next.enabled = false; break;
         case WidgetAction::Lock: next.locked = !next.locked; break;
-        case WidgetAction::Liquid: next.frosted = false; next.transparent = false; if (hasSolid) next.solid = false; break;
-        case WidgetAction::Frosted: next.frosted = true; next.transparent = false; if (hasSolid) next.solid = false; break;
-        case WidgetAction::Solid: if (hasSolid) { next.solid = true; next.transparent = false; } break;
-        case WidgetAction::Transparent: next.frosted = false; next.transparent = true; if (hasSolid) next.solid = false; break;
+        case WidgetAction::Liquid: next.gaussian = false; next.frosted = false; next.transparent = false; if (hasSolid) next.solid = false; break;
+        case WidgetAction::Frosted: next.gaussian = false; next.frosted = true; next.transparent = false; if (hasSolid) next.solid = false; break;
+        case WidgetAction::Solid: if (hasSolid) { next.gaussian = false; next.solid = true; next.transparent = false; } break;
+        case WidgetAction::Transparent: next.gaussian = false; next.frosted = false; next.transparent = true; if (hasSolid) next.solid = false; break;
         case WidgetAction::Reset: next = widget::Defaults(limits); next.enabled = current.enabled; break;
         case WidgetAction::Bounds:
             next.x = bounds.x; next.y = bounds.y; next.width = bounds.width; next.height = bounds.height; next.placed = true; break;

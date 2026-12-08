@@ -434,6 +434,7 @@ struct DockSession::Impl {
     static DockAppearance Look(const dock::Preferences& value) {
         DockAppearance look;
         look.frosted = value.frosted;
+        look.gaussian = value.gaussian;
         look.transparent = value.transparent;
         look.animation = value.animation;
         look.reflection = value.reflection;
@@ -449,7 +450,7 @@ struct DockSession::Impl {
         return look;
     }
     static void ResetLook(dock::Preferences& value) {
-        value.frosted = value.transparent = value.reflection = false;
+        value.frosted = value.gaussian = value.transparent = value.reflection = false;
         value.reflectionRatio = dock::DefaultReflectionRatio;
         value.reflectionTransparency = dock::DefaultReflectionTransparency;
         value.showRunning = true;
@@ -484,7 +485,7 @@ struct DockSession::Impl {
             {"screenCount", inventory.size()}, {"type", "dock-state"}, {"enabled", prefs.enabled},
             {"running", Running()}, {"visibleItems", items.size()}, {"layersVisible", ActiveDock().LayersVisible()},
             {"missingIcons",missingIcons}, {"iconCachePaths",icons.CachedPaths()},
-            {"material", prefs.transparent ? "none" : prefs.frosted ? "frosted-glass" : "liquid-glass"},
+            {"material", prefs.transparent ? "none" : prefs.gaussian ? "gaussian-glass" : prefs.frosted ? "frosted-glass" : "liquid-glass"},
             {"reflection", prefs.reflection}, {"showRunning", prefs.showRunning}, {"runningPreview", prefs.runningPreview},
             {"animation",prefs.animation},{"animateRestore",prefs.animateRestore},{"animateLaunch",prefs.animateLaunch},
             {"animateClose",prefs.animateClose},{"animationDuration",prefs.animationDuration}, {"iconScale", prefs.iconScale},
@@ -1104,9 +1105,9 @@ struct DockSession::Impl {
             if (item && item->kind == dock::Kind::Running && !IsLumePath(item->path)) dock_sources::CloseProgram(item->path);
             SetTimer(helper, SettleTimer, 600, nullptr);
             break;
-        case Liquid: next.frosted = false; next.transparent = false; Update(next); break;
-        case Frosted: next.frosted = true; next.transparent = false; Update(next); break;
-        case NoMaterial: next.transparent = true; Update(next); break;
+        case Liquid: next.frosted = next.gaussian = next.transparent = false; Update(next); break;
+        case Frosted: next.frosted = true; next.gaussian = next.transparent = false; Update(next); break;
+        case NoMaterial: next.gaussian = false; next.transparent = true; Update(next); break;
         case Settings: if (openSettings) openSettings(); break;
         case Close: next.enabled = false; Update(next); break;
         default: break;
@@ -1420,9 +1421,10 @@ struct DockSession::Impl {
             switch (command) {
             case PageCommand::DockEnable: next.enabled = true; break;
             case PageCommand::DockDisable: next.enabled = false; break;
-            case PageCommand::DockLiquidGlass: next.frosted = false; next.transparent = false; break;
-            case PageCommand::DockFrostedGlass: next.frosted = true; next.transparent = false; break;
-            case PageCommand::DockNoMaterial: next.transparent = true; break;
+            case PageCommand::DockLiquidGlass: next.frosted = next.gaussian = next.transparent = false; break;
+            case PageCommand::DockFrostedGlass: next.frosted = true; next.gaussian = next.transparent = false; break;
+            case PageCommand::DockGaussianGlass: next.gaussian = true; next.frosted = next.transparent = false; break;
+            case PageCommand::DockNoMaterial: next.gaussian = false; next.transparent = true; break;
             case PageCommand::DockReflectionOn: next.reflection = true; break;
             case PageCommand::DockReflectionOff: next.reflection = false; break;
             case PageCommand::DockAnimationOn: next.animation = true; break;

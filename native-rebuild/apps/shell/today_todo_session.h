@@ -26,6 +26,7 @@ public:
     // The settings page's 组件颜色: a colour picker over owner.
     std::wstring EditColor(HWND owner);
     std::wstring State()const;
+    std::wstring SetTextColor(int rgb);
     void Shutdown();
     bool Running()const;
     HWND Handle()const;

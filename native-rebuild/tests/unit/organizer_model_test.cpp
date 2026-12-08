@@ -222,11 +222,17 @@ int main(){
         const auto tabs=Tabs(groups,id(201));
         Expect(tabs.size()==3&&tabs[1]->id==id(202)&&tabs[2]->id=="default","tabs keep drop order");
         Expect(Find(groups,"default")->items.size()==1,"merge keeps every item");
+        Find(groups,id(201))->gaussian=true;
+        Find(groups,id(201))->textColor=0x123456;
         SyncGroups(groups);
         Expect(accentsPreserved(groups),"merging and synchronizing group settings preserve each tab's own accent");
+        Expect(Find(groups,id(202))->gaussian&&Find(groups,id(202))->textColor==0x123456,
+            "tabs follow host material and text color");
         std::string groupedText;Expect(Encode(groups,groupedText),"grouped state encodes");
         State reloaded;Expect(Decode(groupedText,reloaded,key)&&Tabs(reloaded,id(201)).size()==3&&
             ActiveTab(reloaded,id(201))->id=="default"&&accentsPreserved(reloaded),"tab groups and independent accents survive a save and reload");
+        Expect(Find(reloaded,id(201))->gaussian&&Find(reloaded,id(201))->textColor==0x123456,
+            "Gaussian material and custom text color survive a save and reload");
         auto resetGroup=groups;const auto retained=Find(resetGroup,id(202))->items.size();
         Expect(Reset(*Find(resetGroup,id(202)))==Change::Changed,"reset a colored child tab");
         SyncGroups(resetGroup);

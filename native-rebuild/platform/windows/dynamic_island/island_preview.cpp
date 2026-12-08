@@ -79,18 +79,25 @@ struct IslandPreviewRenderer::Impl {
     WidgetBitmap Material(const IslandPreviewFrame& fg,const IslandDisplay& display,unsigned left,unsigned top) {
         if(!Ready())return {};
         if(!source) {
-            D3D11_TEXTURE2D_DESC td{};td.Width=Width;td.Height=Height;td.MipLevels=td.ArraySize=1;
-            td.Format=DXGI_FORMAT_B8G8R8A8_UNORM;td.SampleDesc.Count=1;td.Usage=D3D11_USAGE_IMMUTABLE;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-            D3D11_SUBRESOURCE_DATA data{background.pixels.data(),Width*4,0};
-            if(FAILED(device->CreateTexture2D(&td,&data,&source))||FAILED(device->CreateShaderResourceView(source.Get(),nullptr,&sourceView)))return {};
+            D3D11_TEXTURE2D_DESC td{};td.Width=Width;td.Height=Height;td.ArraySize=1;
+            td.Format=DXGI_FORMAT_B8G8R8A8_UNORM;td.SampleDesc.Count=1;td.Usage=D3D11_USAGE_DEFAULT;
+            td.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;td.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS;
+            if(FAILED(device->CreateTexture2D(&td,nullptr,&source))||FAILED(device->CreateShaderResourceView(source.Get(),nullptr,&sourceView))) {
+                source.Reset();return {};
+            }
+            context->UpdateSubresource(source.Get(),0,nullptr,background.pixels.data(),Width*4,0);
+            context->GenerateMips(sourceView.Get());
         }
         Constants c;c.lensOrigin[0]=static_cast<float>(left);c.lensOrigin[1]=static_cast<float>(top);
         c.lensSize[0]=static_cast<float>(fg.width);c.lensSize[1]=static_cast<float>(fg.height);
         c.optical[1]=-(1+fg.shapeMix);c.optical[2]=1;c.optical[3]=fg.cornerRadius;
-        if(display.material==IslandMaterial::Frosted){c.effect[0]=-1;c.effect[2]=-fg.cornerRadius;c.readability[0]=c.readability[1]=0;}
+        const bool gaussian=display.material==IslandMaterial::Gaussian;
+        const bool soft=gaussian||display.material==IslandMaterial::Frosted;
+        if(soft){c.effect[0]=-1;c.effect[2]=-fg.cornerRadius;c.readability[0]=c.readability[1]=0;}
+        if(gaussian)c.effect[1]=-1;
         context->UpdateSubresource(constants.Get(),0,nullptr,&c,0,0);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);context->VSSetShader(vertex.Get(),nullptr,0);
-        context->PSSetShader(display.material==IslandMaterial::Frosted?frosted.Get():liquid.Get(),nullptr,0);
+        context->PSSetShader(soft?frosted.Get():liquid.Get(),nullptr,0);
         context->PSSetConstantBuffers(0,1,constants.GetAddressOf());context->PSSetSamplers(0,1,sampler.GetAddressOf());
         context->PSSetShaderResources(0,1,sourceView.GetAddressOf());context->RSSetState(rasterizer.Get());
         const D3D11_VIEWPORT vp{0,0,float(Width),float(Height),0,1};context->RSSetViewports(1,&vp);

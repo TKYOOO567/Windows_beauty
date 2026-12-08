@@ -12,9 +12,11 @@ public:
     ~RadialWindow();
     bool Create();
     bool Show(POINT,bool frosted,bool transparent=false);
+    bool Show(POINT,const radial::Preferences&);
     void Hide();
     void Stop();
     bool Paint(bool frosted,bool transparent=false);
+    bool Paint(const radial::Preferences&);
     HWND Handle()const;
     bool Visible()const;
     WidgetMaterialState MaterialState()const;

@@ -108,7 +108,8 @@ int main() {
     Expect(controller.Handle({ActionType::SelectStyle,0}) && runtime.appearance.material == kMaterialLiquid,
            "text styles default to liquid glass too");
     Expect(controller.Handle({ActionType::Material,kMaterialLiquid}) && runtime.appearance.material == kMaterialLiquid &&
-           !controller.Handle({ActionType::Material,3}) && controller.Handle({ActionType::Material,kMaterialNone}) &&
+           controller.Handle({ActionType::Material,kMaterialGaussian}) && runtime.appearance.material == kMaterialGaussian &&
+           !controller.Handle({ActionType::Material,kMaterialGaussian + 1}) && controller.Handle({ActionType::Material,kMaterialNone}) &&
            runtime.appearance.material == kMaterialNone, "text styles take every material and reject unknown ones");
     Expect(controller.Handle({ActionType::SelectStyle,1}), "reset from a nondefault style");
     const auto customized = controller.Snapshot();

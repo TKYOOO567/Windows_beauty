@@ -197,7 +197,8 @@ void NativeClockWindow::UpdateMaterial(float cornerRadius) {
     if(attached && attachedMaterial_==appearance_.material && attachedRadius_==cornerRadius &&
        attachedSize_.cx==size_.cx && attachedSize_.cy==size_.cy) return;
     LumeMaterialParameters p{};p.size=sizeof(p);p.owner=window_;
-    p.frosted=appearance_.material==clock::kMaterialFrosted;p.opticalProfile=p.frosted ? 1u : 6u;
+    p.frosted=appearance_.material==clock::kMaterialGaussian?LumeMaterialGaussianGlass:appearance_.material==clock::kMaterialFrosted?1u:0u;
+    p.opticalProfile=p.frosted?1u:6u;
     p.lightForeground=1;p.studioScope=glassScope_;p.cornerRadius=cornerRadius;
     BOOL animation=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animation,0);p.reducedMotion=!animation;
     p.contactX=-.62f;p.contactY=-.85f;

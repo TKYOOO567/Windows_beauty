@@ -115,8 +115,9 @@ struct Surface::MaterialLayer {
         LumeMaterialParameters p{};p.size=sizeof(p);p.owner=window;
         for(HWND ancestor=GetWindow(window,GW_OWNER);ancestor;ancestor=GetWindow(ancestor,GW_OWNER))
             if(GetPropW(ancestor,lume::window_ids::GlassOwnerProp))p.sceneAnchor=ancestor;
-        // Popups use the calendar's own material, liquid or frosted.
-        p.frosted=surface.preferences_.MaterialChoice()!=calendar::Material::LiquidGlass;  // Solid uses frosted popups.
+        const auto selection=surface.preferences_.MaterialChoice();
+        // Solid and transparent calendars use frosted popups.
+        p.frosted=selection==calendar::Material::GaussianGlass?LumeMaterialGaussianGlass:selection!=calendar::Material::LiquidGlass?1u:0u;
         p.opticalProfile=1;p.cornerRadius=8.f;p.studioScope=lume::platform::windows::glass_scope::Calendar;
         const auto rgb=surface.preferences_.TextColor().rgb;
         p.lightForeground=299*((rgb>>16)&255)+587*((rgb>>8)&255)+114*(rgb&255)>=128000;

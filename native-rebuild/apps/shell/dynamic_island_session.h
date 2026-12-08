@@ -86,6 +86,7 @@ public:
     // The management host gates history updates on its visible, ready lifetime.
     void SetToolsVisible(bool);
     std::wstring State() const;
+    std::wstring SetTextColor(int);
     void Update(dynamic_island::Media);
     void SetEnglish(bool);
     void RefreshTodos();

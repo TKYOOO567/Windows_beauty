@@ -209,6 +209,11 @@ enum class PageCommand {
     WeatherMaterialNone, OrganizerMaterialNone, RadialMaterialNone,
     TodayTodoMaterialNone, PomodoroMaterialNone, CountdownMaterialNone,
     MomentsMaterialNone,
+    ClockMaterialGaussian, CalendarGaussianGlass, PerformanceGaussianGlass, AlmanacGaussianGlass,
+    WeatherGaussianGlass, OrganizerGaussianGlass, TodayTodoGaussianGlass, PomodoroGaussianGlass,
+    CountdownGaussianGlass, MomentsGaussianGlass, SpectrumGaussianGlass, SpectrumMaterialNone,
+    RadialGaussianGlass, IslandMaterialGaussian, DockGaussianGlass,
+    MusicDesktopLiquidGlass, MusicDesktopFrostedGlass, MusicDesktopGaussianGlass,
 };
 
 // Only the exact, versioned page protocol is accepted; no normalization.

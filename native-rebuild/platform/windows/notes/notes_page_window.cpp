@@ -7,6 +7,7 @@
 #include "platform/windows/widget_ui/widget_snap_controller.h"
 #include "platform/windows/widget_ui/desktop_level.h"
 #include "platform/windows/widget_ui/LumeWidgetMenu.h"
+#include "platform/windows/widget_ui/LumeWidgetColorPicker.h"
 #include <gdiplus.h>
 #include "vendor/nlohmann/json.hpp"
 #include <WebView2.h>
@@ -129,9 +130,22 @@ struct NotesPageWindow::State : std::enable_shared_from_this<State> {
         POINT point{}; GetCursorPos(&point);
         Gdiplus::GdiplusStartupInput input; ULONG_PTR token = 0;
         if (Gdiplus::GdiplusStartup(&token, &input, nullptr) != Gdiplus::Ok) return;
-        const auto command = LumeWidgetMenu::ShowNotes(hwnd, point, options.preferences.frosted, options.preferences.locked);
+        const auto command = LumeWidgetMenu::ShowNotes(hwnd, point, options.preferences.frosted,
+            options.preferences.locked, options.preferences.gaussian, options.preferences.textColor >= 0);
+        const bool colorCommand = command == LumeWidgetMenu::NotesTextColorCommand ||
+            command == LumeWidgetMenu::NotesResetTextColorCommand;
+        if (colorCommand && hwnd && !closing && options.textColorChanged) {
+            if (command == LumeWidgetMenu::NotesTextColorCommand) {
+                const auto rgb = options.preferences.textColor < 0 ? 0xf4f5f7 : options.preferences.textColor;
+                LumeWidgetColor color{static_cast<BYTE>(rgb >> 16), static_cast<BYTE>(rgb >> 8), static_cast<BYTE>(rgb), 255};
+                if (LumeWidgetColorPicker::Show(hwnd, color, RGB(244, 245, 247)) && hwnd && !closing)
+                    options.textColorChanged((color.red << 16) | (color.green << 8) | color.blue);
+            } else {
+                options.textColorChanged(-1);
+            }
+        }
         Gdiplus::GdiplusShutdown(token);
-        if (hwnd && !closing && options.menu) options.menu(command);
+        if (!colorCommand && hwnd && !closing && options.menu) options.menu(command);
     }
     std::deque<std::wstring> inbox;
     WidgetMaterialRuntime material;
@@ -148,7 +162,7 @@ struct NotesPageWindow::State : std::enable_shared_from_this<State> {
         LumeMaterialParameters p{};
         p.size = sizeof(p);
         p.owner = hwnd;
-        p.frosted = !Compact() || options.preferences.frosted ? 1u : 0u;
+        p.frosted = options.preferences.gaussian ? LumeMaterialGaussianGlass : !Compact() || options.preferences.frosted ? 1u : 0u;
         p.studioScope = lume::platform::windows::glass_scope::Notes;
         p.opticalProfile = 1;
         p.lightForeground = 1;
@@ -170,6 +184,12 @@ struct NotesPageWindow::State : std::enable_shared_from_this<State> {
         const wchar_t *status = state == WidgetMaterialState::Ready ? L"ready" :
                                 state == WidgetMaterialState::Starting ? L"starting" : L"fallback";
         const std::wstring json = std::wstring(L"{\"version\":1,\"type\":\"notes-material\",\"status\":\"") + status + L"\"}";
+        view->PostWebMessageAsJson(json.c_str());
+    }
+    void PostTextColor() {
+        if (!Compact() || !ready || !view || closing) return;
+        const auto json = L"{\"version\":1,\"type\":\"notes-appearance\",\"textColor\":" +
+            std::to_wstring(options.preferences.textColor) + L"}";
         view->PostWebMessageAsJson(json.c_str());
     }
 
@@ -233,8 +253,10 @@ struct NotesPageWindow::State : std::enable_shared_from_this<State> {
                 if (SUCCEEDED(args->get_Source(&source)) && IsPageUrl(source) &&
                     SUCCEEDED(args->get_WebMessageAsJson(&data)) && data) {
                     // A message proves the page script is live; it can receive replies now.
+                    const bool firstMessage = !self->ready;
                     self->ready = true;
                     self->PostMaterialStatus();
+                    if (firstMessage) self->PostTextColor();
                     const auto length = wcsnlen(data, 8193);
                     // Deliver after this COM event returns, bounded like the manager.
                     if (length <= 8192 && self->inbox.size() < 64) {
@@ -255,8 +277,10 @@ struct NotesPageWindow::State : std::enable_shared_from_this<State> {
                 BOOL ok = FALSE;
                 if (self && !self->closing && SUCCEEDED(args->get_IsSuccess(&ok)))
                     self->ready = ok != FALSE;
-                if (self && self->ready)
+                if (self && self->ready) {
                     self->PostMaterialStatus();
+                    self->PostTextColor();
+                }
                 return S_OK;
             });
         view->add_NavigationCompleted(navigated.Get(), &token);
@@ -643,7 +667,9 @@ HWND NotesPageWindow::Handle() const { return state_ ? state_->hwnd : nullptr; }
 widget::Preferences NotesPageWindow::Bounds() const { return state_ ? state_->Bounds() : widget::Preferences{}; }
 void NotesPageWindow::Configure(const widget::Preferences &value) {
     if (!state_ || !state_->Compact()) return;
+    const bool textColorChanged = state_->options.preferences.textColor != value.textColor;
     state_->options.preferences = value;
+    if (textColorChanged) state_->PostTextColor();
     state_->UpdateMaterial();
     if (state_->hwnd) {
         const auto dpi = static_cast<int>(GetDpiForWindow(state_->hwnd));

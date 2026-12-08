@@ -25,6 +25,8 @@ struct Preferences {
     bool frosted = false;
     unsigned shortcutCode = 9;
     bool transparent = false;
+    bool gaussian = false;
+    int textColor = -1;
 };
 
 // VK + 256 * modifiers, with Alt=1, Ctrl=2, Shift=4, Win=8.

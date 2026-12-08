@@ -77,7 +77,7 @@ struct PerformanceSession::Impl{
     }
     ~Impl(){Shutdown();}
     std::wstring State(bool applied=false,bool saved=false)const{
-        auto json=widget_session::StateJson({"performance",prefs.enabled,Running(),prefs.locked,prefs.transparent?"none":prefs.frosted?"frosted-glass":"liquid-glass",window.MaterialState(),loaded.state,error,prefs.width,prefs.height,applied,saved});
+        auto json=widget_session::StateJson({"performance",prefs.enabled,Running(),prefs.locked,widget::MaterialName(prefs),window.MaterialState(),loaded.state,error,prefs.width,prefs.height,applied,saved},prefs.textColor);
         json.pop_back();
         return json+L",\"style\":\""+std::to_wstring(look.style)+L"\",\"color\":\""+widget_session::ColorText(look.color)+L"\"}";
     }
@@ -126,6 +126,10 @@ struct PerformanceSession::Impl{
         }
         prefs=next;loaded.state=widget::LoadState::Loaded;error.clear();applying=false;return true;
     }
+    std::wstring SetTextColor(int rgb) {
+        auto next=prefs;next.textColor=rgb;
+        const bool saved=Apply(next);return State(true,saved);
+    }
     std::optional<std::wstring> HandlePage(ui::PageCommand command){
         if(stopped||applying)return {};
         if(command==ui::PageCommand::Ready)return State();
@@ -137,9 +141,10 @@ struct PerformanceSession::Impl{
         switch(command){
             case ui::PageCommand::PerformanceEnable:next.enabled=true;break;
             case ui::PageCommand::PerformanceDisable:next.enabled=false;break;
-            case ui::PageCommand::PerformanceLiquidGlass:next.frosted=false;next.transparent=false;break;
-            case ui::PageCommand::PerformanceFrostedGlass:next.frosted=true;next.transparent=false;break;
-            case ui::PageCommand::PerformanceMaterialNone:next.frosted=false;next.transparent=true;break;
+            case ui::PageCommand::PerformanceLiquidGlass:next.gaussian=false;next.frosted=false;next.transparent=false;break;
+            case ui::PageCommand::PerformanceFrostedGlass:next.gaussian=false;next.frosted=true;next.transparent=false;break;
+            case ui::PageCommand::PerformanceGaussianGlass:next.gaussian=true;next.frosted=false;next.transparent=false;break;
+            case ui::PageCommand::PerformanceMaterialNone:next.gaussian=false;next.frosted=false;next.transparent=true;break;
             case ui::PageCommand::PerformanceReset:next=Fitted(widget::Defaults(Limits),look.style);next.enabled=prefs.enabled;break;
             default:return {};
         }
@@ -199,6 +204,7 @@ void PerformanceSession::SetCreateHandler(std::function<void()> handler){impl_->
 void PerformanceSession::SetGlassScope(uint32_t scope){impl_->window.SetGlassScope(scope);}
 std::optional<std::wstring> PerformanceSession::HandlePage(ui::PageCommand command){return impl_->HandlePage(command);}
 std::wstring PerformanceSession::EditColor(HWND owner){return impl_->EditColor(owner);}
+std::wstring PerformanceSession::SetTextColor(int rgb){return impl_->SetTextColor(rgb);}
 std::wstring PerformanceSession::State()const{return impl_->State();}
 void PerformanceSession::Shutdown(){impl_->Shutdown();}
 bool PerformanceSession::Running()const{return impl_->Running();}

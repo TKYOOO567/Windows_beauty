@@ -22,6 +22,12 @@ inline bool IsGlassMaterialSelection(ui::PageCommand command) noexcept {
     case C::DockLiquidGlass: case C::DockFrostedGlass:
     case C::TodayTodoLiquidGlass: case C::TodayTodoFrostedGlass:
     case C::IslandMaterialLiquid: case C::IslandMaterialFrosted:
+    case C::ClockMaterialGaussian: case C::CalendarGaussianGlass: case C::PerformanceGaussianGlass: case C::PomodoroGaussianGlass:
+    case C::CountdownGaussianGlass: case C::MomentsGaussianGlass: case C::AlmanacGaussianGlass:
+    case C::WeatherGaussianGlass: case C::OrganizerGaussianGlass: case C::RadialGaussianGlass:
+    case C::DockGaussianGlass: case C::TodayTodoGaussianGlass: case C::IslandMaterialGaussian:
+    case C::SpectrumGaussianGlass:
+    case C::MusicDesktopLiquidGlass: case C::MusicDesktopFrostedGlass: case C::MusicDesktopGaussianGlass:
         return true;
     default: return false;
     }
@@ -33,7 +39,7 @@ inline bool IsMaterialSelection(ui::PageCommand command) noexcept {
         command == C::CalendarMaterialNone || command == C::PerformanceMaterialNone || command == C::AlmanacMaterialNone ||
         command == C::WeatherMaterialNone || command == C::OrganizerMaterialNone || command == C::RadialMaterialNone ||
         command == C::TodayTodoMaterialNone || command == C::PomodoroMaterialNone || command == C::CountdownMaterialNone ||
-        command == C::MomentsMaterialNone;
+        command == C::MomentsMaterialNone || command == C::SpectrumMaterialNone;
 }
 inline bool ShouldRequestMaterialCaptureAccess(ui::PageCommand command, bool verification, int access) noexcept {
     return !verification && IsGlassMaterialSelection(command) && access == MaterialCaptureAccessPromptRequired;

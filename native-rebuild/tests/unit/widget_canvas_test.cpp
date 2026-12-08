@@ -25,6 +25,19 @@ int main(){
         }
         Expect(canvas.SurfaceGeneration()==generation,"one-second samples reuse the surface");
         Expect(bitmap.pixels[62*340+50]==0,"new sample clears previous foreground");
+        Expect(canvas.Begin(340,216,96,0xff0000),"custom text color begins on the retained surface");
+        canvas.Text(L"Custom",{20,20,200,30},21,0x0000ff);
+        canvas.Rounded({20,60,100,4},2,0x00ff00);
+        Expect(canvas.Finish(bitmap)&&bitmap.pixels[62*340+50]==0xff00ff00,
+               "custom text color leaves non-text foreground in its original color");
+        const auto hasRedText=[](const WidgetBitmap& frame){
+            return std::any_of(frame.pixels.begin(),frame.pixels.begin()+50*340,
+                [](std::uint32_t pixel){return (pixel&0x00ff0000)!=0&&(pixel&0x0000ffff)==0;});
+        };
+        Expect(hasRedText(bitmap),"text pixels use the custom color");
+        Expect(canvas.Begin(340,216,96),"default text color begins on the same surface");
+        canvas.Text(L"Custom",{20,20,200,30},21,0x0000ff);
+        Expect(canvas.Finish(bitmap)&&!hasRedText(bitmap),"the override resets with the frame");
         Expect(canvas.Begin(340,216,96),"scaled workspace drawing begins");
         canvas.Scale(.5f);canvas.Offset(20,10);
         canvas.PushClip({0,0,30,20});canvas.Rounded({0,0,80,80},0,0x58b3ff);canvas.PopClip();

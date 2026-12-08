@@ -562,7 +562,7 @@ struct DockWindow::Impl {
         if (!dock::ValidPositionOffset(look.positionOffset)) look.positionOffset = dock::DefaultPositionOffset;
         if (!dock::ValidBottomOffset(look.bottomOffset)) look.bottomOffset = dock::DefaultBottomOffset;
         if (!dock::ValidIconSpacing(look.iconSpacing)) look.iconSpacing = dock::DefaultIconSpacing;
-        frosted = look.frosted;
+        frosted = look.frosted || look.gaussian;
         if (look.transparent) { material.Detach(); lastMaterial = {}; }
         const float previousPointerX = pointerX, previousPointerY = pointerY;
         const bool hadPointer = hovering && previousPointerX > -1e8f && previousPointerY > -1e8f;
@@ -682,7 +682,7 @@ struct DockWindow::Impl {
         std::memset(&p, 0, sizeof(p));
         p.size = sizeof(p);
         p.owner = bar;
-        p.frosted = frosted;
+        p.frosted = look.gaussian ? LumeMaterialGaussianGlass : look.frosted ? 1u : 0u;
         p.studioScope = lume::platform::windows::glass_scope::Dock;
         // Profile 3 selects the cool tint in the frosted shader; liquid glass
         // ignores the profile.

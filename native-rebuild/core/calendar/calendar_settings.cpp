@@ -13,6 +13,7 @@ std::string_view MaterialName(Material material) noexcept {
     switch (material) {
     case Material::LiquidGlass: return "liquid-glass";
     case Material::FrostedGlass: return "frosted-glass";
+    case Material::GaussianGlass: return "gaussian-glass";
     case Material::Solid: return "solid";
     case Material::None: return "none";
     }
@@ -21,6 +22,7 @@ std::string_view MaterialName(Material material) noexcept {
 std::optional<Material> ParseMaterial(std::string_view name) noexcept {
     if (name == "liquid-glass") return Material::LiquidGlass;
     if (name == "frosted-glass") return Material::FrostedGlass;
+    if (name == "gaussian-glass") return Material::GaussianGlass;
     if (name == "solid") return Material::Solid;
     if (name == "none") return Material::None;
     return std::nullopt;

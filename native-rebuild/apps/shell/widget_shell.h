@@ -23,7 +23,7 @@ namespace lume::shell {
 struct WidgetShellPorts {
     const char* type = "";            // The page's "<type>-state".
     std::wstring windowTitle;
-    ui::PageCommand enable{}, disable{}, liquid{}, frosted{}, none{}, reset{};
+    ui::PageCommand enable{}, disable{}, liquid{}, frosted{}, gaussian{}, none{}, reset{};
     std::function<void(platform::windows::WidgetCanvas&, float, float)> draw;
     std::function<UINT(HWND, POINT, const widget::Preferences&, bool canCreate)> menu;
     std::function<void(UINT)> command;
@@ -85,11 +85,17 @@ public:
     bool Refit() { return Apply(Fitted(prefs_)); }
     std::wstring State(bool applied = false, bool saved = false) const {
         auto json = widget_session::StateJson({ports_.type, prefs_.enabled, Running(), prefs_.locked,
-            prefs_.transparent ? "none" : prefs_.frosted ? "frosted-glass" : "liquid-glass", window_.MaterialState(), loaded_.state, error_,
-            prefs_.width, prefs_.height, applied, saved});
+            widget::MaterialName(prefs_), window_.MaterialState(), loaded_.state, error_,
+            prefs_.width, prefs_.height, applied, saved}, prefs_.textColor);
         if (!ports_.extra) return json;
         json.pop_back();
         return json + ports_.extra() + L"}";
+    }
+    std::wstring SetTextColor(int rgb) {
+        auto next = prefs_;
+        next.textColor = rgb;
+        const bool saved = Apply(next);
+        return State(true, saved);
     }
     // The commands every widget has. Nothing for one that is not the shell's.
     std::optional<std::wstring> HandlePage(ui::PageCommand command) {
@@ -98,9 +104,10 @@ public:
         auto next = prefs_;
         if (command == ports_.enable) next.enabled = true;
         else if (command == ports_.disable) next.enabled = false;
-        else if (command == ports_.liquid) { next.frosted = false; next.transparent = false; }
-        else if (command == ports_.frosted) { next.frosted = true; next.transparent = false; }
-        else if (command == ports_.none) { next.frosted = false; next.transparent = true; }
+        else if (command == ports_.liquid) { next.gaussian = false; next.frosted = false; next.transparent = false; }
+        else if (command == ports_.frosted) { next.gaussian = false; next.frosted = true; next.transparent = false; }
+        else if (command == ports_.gaussian) { next.gaussian = true; next.frosted = false; next.transparent = false; }
+        else if (command == ports_.none) { next.gaussian = false; next.frosted = false; next.transparent = true; }
         else if (command == ports_.reset) { next = Fitted(widget::Defaults(Limits)); next.enabled = prefs_.enabled; }
         else return {};
         bool saved = Apply(next);

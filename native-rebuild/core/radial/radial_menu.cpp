@@ -105,7 +105,7 @@ bool ValidShortcut(unsigned code) {
 }
 
 bool Valid(const Preferences& preferences) {
-    return ValidShortcut(preferences.shortcutCode);
+    return ValidShortcut(preferences.shortcutCode) && preferences.textColor >= -1 && preferences.textColor <= 0xffffff;
 }
 
 bool Encode(const Preferences& preferences, std::string& output) {
@@ -114,6 +114,8 @@ bool Encode(const Preferences& preferences, std::string& output) {
         Json value={{"version", 1}, {"enabled", preferences.enabled},
             {"frosted", preferences.frosted}, {"shortcutCode", preferences.shortcutCode}};
         if(preferences.transparent)value["transparent"]=true;
+        if(preferences.gaussian)value["gaussian"]=true;
+        if(preferences.textColor>=0)value["textColor"]=preferences.textColor;
         auto text = value.dump();
         output = std::move(text);
         return true;
@@ -133,16 +135,24 @@ bool Decode(const std::string& input, Preferences& output) {
                 throw std::invalid_argument("duplicate radial preference");
             return true;
         });
-        if (!json.is_object() || (json.size() != 4 && json.size() != 5) || !json.at("version").is_number_integer() ||
-            json.at("version") != 1 || !json.at("enabled").is_boolean() ||
-        !json.at("frosted").is_boolean() || (json.contains("transparent") && !json.at("transparent").is_boolean())) return false;
+        if (!json.is_object() || json.size() != 4u + json.contains("transparent") + json.contains("gaussian") + json.contains("textColor") ||
+            !json.at("version").is_number_integer() || json.at("version") != 1 || !json.at("enabled").is_boolean() ||
+            !json.at("frosted").is_boolean() || (json.contains("transparent") && !json.at("transparent").is_boolean()) ||
+            (json.contains("gaussian") && !json.at("gaussian").is_boolean())) return false;
         const auto& shortcut = json.at("shortcutCode");
         if (!shortcut.is_number_integer() ||
             (!shortcut.is_number_unsigned() && shortcut.get<std::int64_t>() < 0)) return false;
         const auto code = shortcut.get<std::uint64_t>();
         if (code > MaxShortcut) return false;
-        const Preferences parsed{json.at("enabled").get<bool>(), json.at("frosted").get<bool>(),
-            static_cast<unsigned>(code), json.value("transparent",false)};
+        Preferences parsed{json.at("enabled").get<bool>(), json.at("frosted").get<bool>(),
+            static_cast<unsigned>(code), json.value("transparent",false), json.value("gaussian",false)};
+        if (const auto color = json.find("textColor"); color != json.end()) {
+            if (!color->is_number_integer() ||
+                (color->is_number_unsigned() && color->get<std::uint64_t>() > 0xffffff)) return false;
+            const auto rgb = color->get<std::int64_t>();
+            if (rgb < -1 || rgb > 0xffffff) return false;
+            parsed.textColor = static_cast<int>(rgb);
+        }
         if (!Valid(parsed)) return false;
         output = parsed;
         return true;

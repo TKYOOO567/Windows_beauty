@@ -205,6 +205,7 @@ bool Encode(const Preferences& value, std::string& output) {
                          {"lumeVisible", value.lumeVisible}, {"lumePosition", value.lumePosition},
                          {"pinned", value.pinned}, {"added", value.added}, {"order", value.order},
                          {"collections", collections}, {"dockCollections", value.dockCollections}};
+        if (value.gaussian) text["gaussian"] = true;
         // A missing mode is the original shortcut behavior and keeps older
         // clients able to read preferences that still use that behavior.
         if (value.summonMode != SummonMode::Shortcut) {
@@ -236,7 +237,7 @@ bool Decode(const std::string& input, Preferences& output, const TextKey& pathKe
         optional += json.contains("animationDuration") ? 1 : 0;
         optional += json.contains("edge") ? 1 : 0;
         optional += json.contains("summonMode") ? 1 : 0;
-        for (const auto* key : {"transparent", "reflection", "systemTray", "controlCenter", "showRunning", "runningPreview", "animation", "animateRestore", "animateLaunch", "animateClose", "launchpadEnabled", "summonEnabled", "summonShortcutCode", "iconScale", "position", "positionMode", "positionOffset", "bottomOffset", "iconSpacing","launchpadScale","launchpadIconScale",
+        for (const auto* key : {"gaussian", "transparent", "reflection", "systemTray", "controlCenter", "showRunning", "runningPreview", "animation", "animateRestore", "animateLaunch", "animateClose", "launchpadEnabled", "summonEnabled", "summonShortcutCode", "iconScale", "position", "positionMode", "positionOffset", "bottomOffset", "iconSpacing","launchpadScale","launchpadIconScale",
                                 "screen", "lumeVisible", "lumePosition", "reflectionRatio", "reflectionTransparency"})
             optional += json.contains(key) ? 1 : 0;
         if (json.size() != 5u + optional || !json.contains("version") || json.at("version") != 1 ||
@@ -244,8 +245,9 @@ bool Decode(const std::string& input, Preferences& output, const TextKey& pathKe
         Preferences value;
         value.enabled = json.at("enabled").get<bool>();
         value.frosted = json.at("frosted").get<bool>();
-        for (const auto* key : {"transparent", "reflection", "systemTray", "controlCenter", "showRunning", "runningPreview", "animation", "animateRestore", "animateLaunch", "animateClose", "launchpadEnabled", "summonEnabled"})
+        for (const auto* key : {"gaussian", "transparent", "reflection", "systemTray", "controlCenter", "showRunning", "runningPreview", "animation", "animateRestore", "animateLaunch", "animateClose", "launchpadEnabled", "summonEnabled"})
             if (json.contains(key) && !json.at(key).is_boolean()) return false;
+        if (json.contains("gaussian")) value.gaussian = json.at("gaussian").get<bool>();
         if (json.contains("transparent")) value.transparent = json.at("transparent").get<bool>();
         if (json.contains("reflection")) value.reflection = json.at("reflection").get<bool>();
         if (json.contains("systemTray")) value.systemTray = json.at("systemTray").get<bool>();

@@ -58,6 +58,7 @@ struct Collection {
 struct Preferences {
     bool enabled = false;
     bool frosted = false;
+    bool gaussian = false;
     bool transparent = false;  // no material: a fully transparent bar ("无")
     bool reflection = false;   // mirrored icons below the row
     int reflectionRatio = DefaultReflectionRatio;

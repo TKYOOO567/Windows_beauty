@@ -12,6 +12,7 @@ struct NotesPageOptions {
     bool edit = false;
     std::function<void(UINT)> menu;
     std::function<void(widget::Preferences)> boundsChanged;
+    std::function<void(int)> textColorChanged;
 };
 // The standalone notes window: a resizable top-level window with an acrylic
 // backdrop hosting ui/notes.html. It has no message loop of its own; the

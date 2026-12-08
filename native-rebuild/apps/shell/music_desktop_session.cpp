@@ -1,4 +1,5 @@
 #include "apps/shell/music_desktop_session.h"
+#include "apps/shell/widget_session_common.h"
 
 #include "core/widget/widget_preferences_store.h"
 #include "platform/windows/local_settings_file_store.h"
@@ -215,7 +216,22 @@ struct MusicDesktopSession::Impl {
             !request.id.empty() || !request.source || !IsWindow(request.source) ||
             controls.Handle() != request.source || !controls.Visible()) return {};
         auto next = prefs;
+        next.gaussian = false;
         next.frosted = request.frosted;
+        const bool saved = Apply(next);
+        return State(true, saved);
+    }
+
+    std::wstring SetTextColor(int rgb) {
+        auto next = prefs;
+        next.textColor = rgb;
+        const bool saved = Apply(next);
+        return State(true, saved);
+    }
+    std::wstring SetMaterial(bool gaussian, bool frosted) {
+        auto next = prefs;
+        next.gaussian = gaussian;
+        next.frosted = frosted;
         const bool saved = Apply(next);
         return State(true, saved);
     }
@@ -230,7 +246,8 @@ struct MusicDesktopSession::Impl {
         const auto text = Json{
             {"version", 1}, {"type", "music-desktop-state"},
             {"enabled", prefs.enabled}, {"running", Running()}, {"stopped", stopped},
-            {"locked", prefs.locked}, {"material", prefs.frosted ? "frosted-glass" : "liquid-glass"},
+            {"locked", prefs.locked}, {"material", widget::MaterialName(prefs)},
+            {"textColor", widget_session::TextColorString(prefs.textColor)},
             {"width", prefs.width}, {"height", prefs.height},
             {"loadStatus", restored ? LoadStatus(load) : "not-restored"},
             {"error", error.empty() && mediaFailed ? "smtc" : error},
@@ -306,6 +323,8 @@ std::optional<std::wstring> MusicDesktopSession::HandleMessage(const std::wstrin
     if (result) impl_->NotifyChanged();
     return result;
 }
+std::wstring MusicDesktopSession::SetTextColor(int rgb) { return impl_->SetTextColor(rgb); }
+std::wstring MusicDesktopSession::SetMaterial(bool gaussian, bool frosted) { return impl_->SetMaterial(gaussian, frosted); }
 std::wstring MusicDesktopSession::State() const { return impl_->State(); }
 bool MusicDesktopSession::Enabled() const { return impl_->prefs.enabled; }
 bool MusicDesktopSession::Running() const { return impl_->Running(); }

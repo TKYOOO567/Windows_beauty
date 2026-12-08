@@ -37,6 +37,7 @@ class NotesSession final {
     // or nullopt for an unrelated or invalid message (no side effects).
     std::optional<std::vector<std::wstring>> HandleMessage(const std::wstring &);
     std::wstring State() const;
+    std::wstring SetTextColor(int color, std::string_view id = {});
     // The small desktop note is visible.
     bool Running() const;
     // The desktop note or the notes window is open; the shell keeps pumping.

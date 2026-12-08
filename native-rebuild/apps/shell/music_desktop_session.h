@@ -60,6 +60,8 @@ public:
     // Call Restore before setEnabled. State/snapshot remain available after stop.
     std::optional<std::wstring> HandleMessage(const std::wstring&);
     std::wstring State() const;
+    std::wstring SetTextColor(int rgb);
+    std::wstring SetMaterial(bool gaussian, bool frosted);
     // Whether the saved preferences have the widget on the desktop.
     bool Enabled() const;
     bool Running() const;

@@ -29,6 +29,7 @@ public:
     // owner: the window the colour pickers and the editor open over.
     std::optional<std::wstring> HandlePage(ui::PageCommand,HWND owner);
     std::wstring State()const;
+    std::wstring SetTextColor(int rgb);
     void Shutdown();
     bool Running()const;
     HWND Handle()const;

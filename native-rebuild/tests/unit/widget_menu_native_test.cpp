@@ -140,6 +140,7 @@ int main()
         organizerMenus=selectOrganizer(false,false,0,option,static_cast<UINT>(4+option))&&organizerMenus;
     organizerMenus=selectOrganizer(false,false,2,0,8)&&organizerMenus;
     organizerMenus=selectOrganizer(false,false,2,2,LumeWidgetMenu::OrganizerMaterialNone)&&organizerMenus;
+    organizerMenus=selectOrganizer(false,false,2,3,LumeWidgetMenu::GaussianMaterialCommand)&&organizerMenus;
     organizerMenus=selectOrganizer(false,false,3,0,0)&&organizerMenus; // Both deletion choices are disabled on the background.
     organizerMenus=selectOrganizer(false,false,4,-1,11)&&organizerMenus;
     organizerMenus=selectOrganizer(false,false,5,-1,12)&&organizerMenus;
@@ -207,7 +208,8 @@ int main()
     };
     compactMenus=checkMaterialMenu("almanac",[&]{return LumeWidgetMenu::ShowActions(owner,{200,200},false,false,false,false,false,true,false,false,0,false,L"新建黄历",true);},1,3,2,7)&&compactMenus;
     compactMenus=checkMaterialMenu("today todo",[&]{return LumeWidgetMenu::ShowTodayTodo(owner,{200,200},false,true,false,true,false,false,true);},1,4,3,7)&&compactMenus;
-    compactMenus=checkMaterialMenu("notes",[&]{return LumeWidgetMenu::ShowNotes(owner,{200,200},false,false);},1,2,0,9)&&compactMenus;
+    compactMenus=checkMaterialMenu("notes",[&]{return LumeWidgetMenu::ShowNotes(owner,{200,200},false,false,true);},
+        1,3,2,LumeWidgetMenu::GaussianMaterialCommand)&&compactMenus;
     {
         std::thread menuDriver([&]{
             if(HWND root=waitForMenu(owner)){

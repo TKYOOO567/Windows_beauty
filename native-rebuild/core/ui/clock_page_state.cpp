@@ -18,6 +18,7 @@ std::optional<clock::Action> ClockActionForPage(PageCommand command) {
     case PageCommand::ClockMaterialNone: return clock::Action{A::Material,clock::kMaterialNone};
     case PageCommand::ClockMaterialLiquid: return clock::Action{A::Material,clock::kMaterialLiquid};
     case PageCommand::ClockMaterialFrosted: return clock::Action{A::Material,clock::kMaterialFrosted};
+    case PageCommand::ClockMaterialGaussian: return clock::Action{A::Material,clock::kMaterialGaussian};
     case PageCommand::ClockReset: return clock::Action{A::Reset};
     case PageCommand::ClockCenter: return clock::Action{A::Center};
     case PageCommand::ClockCenterHorizontal: return clock::Action{A::CenterHorizontal};
@@ -40,7 +41,9 @@ std::wstring ClockPageState(const clock::ClockController& controller) {
         L",\"x\":" + std::to_wstring(p.x) + L",\"y\":" + std::to_wstring(p.y) + L",\"scale\":" + std::to_wstring(p.scale) +
         L",\"color\":" + std::to_wstring(p.color) + L",\"alpha\":" + std::to_wstring(p.alpha) +
         L",\"customColor\":" + boolean(p.customColor) + L",\"locked\":" + boolean(p.locked) +
-        L",\"material\":\"" + (p.material == clock::kMaterialLiquid ? L"liquid-glass" : p.material == clock::kMaterialFrosted ? L"frosted-glass" : L"none") + L"\"},\"saved\":" + boolean(error.empty()) +
+        L",\"material\":\"" + (p.material == clock::kMaterialLiquid ? L"liquid-glass" :
+            p.material == clock::kMaterialFrosted ? L"frosted-glass" : p.material == clock::kMaterialGaussian ? L"gaussian-glass" : L"none") +
+        L"\"},\"saved\":" + boolean(error.empty()) +
         L",\"error\":\"" + std::wstring(error.begin(), error.end()) + L"\"}";
 }
 }

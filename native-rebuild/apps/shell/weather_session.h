@@ -22,6 +22,7 @@ public:
     void SetGlassScope(uint32_t scope);
     std::optional<std::wstring> HandlePage(ui::PageCommand);
     std::wstring State()const;
+    std::wstring SetTextColor(int rgb);
     void Shutdown();
     bool Running()const;
     HWND Handle()const;

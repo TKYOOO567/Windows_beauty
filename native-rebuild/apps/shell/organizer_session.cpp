@@ -1,4 +1,6 @@
 #include "apps/shell/organizer_session.h"
+#include "apps/shell/widget_session_common.h"
+#include "platform/windows/text_util.h"
 #include "platform/windows/widget_ui/ui_font.h"
 #include "platform/windows/widget_ui/direct_write_text.h"
 #include "platform/windows/widget_ui/direct_write_edit.h"
@@ -491,6 +493,7 @@ struct OrganizerSession::Impl {
             if(interaction.Dragging()&&ItemIds()!=dragOriginal)CancelDrag();
             const auto* host=organizer::Find(owner.state,id);if(!host)return false;
             widget::Preferences p=widget::Defaults(Limits);p.enabled=true;p.locked=host->locked;p.frosted=host->frosted;p.transparent=host->transparent;
+            p.gaussian=host->gaussian;p.textColor=host->textColor;
             if(host->bounds){p.placed=true;p.x=host->bounds->x;p.y=host->bounds->y;p.width=host->bounds->width;p.height=host->bounds->height;}
             if(!p.placed&&window.Handle()){
                 const auto at=window.PreferredBounds();p.placed=at.placed;p.x=at.x;p.y=at.y;
@@ -1008,6 +1011,7 @@ struct OrganizerSession::Impl {
             if(command==11){owner.Select(id);if(owner.openSettings)owner.openSettings();return;}
             if(command==1){owner.Close(*this);return;}
             if(command==LumeWidgetMenu::OrganizerMaterialNone){owner.Native(*this,WidgetAction::Transparent,window.Bounds());return;}
+            if(command==LumeWidgetMenu::GaussianMaterialCommand){owner.ChooseMaterial(*this,ui::PageCommand::OrganizerGaussianGlass);return;}
             if(command==8||command==9){owner.Native(*this,command==8?WidgetAction::Liquid:WidgetAction::Frosted,window.Bounds());return;}
             if(command==10){owner.Native(*this,WidgetAction::Reset,window.Bounds());return;}
             if(command==12){owner.Native(*this,WidgetAction::Lock,window.Bounds());return;}
@@ -1055,7 +1059,7 @@ struct OrganizerSession::Impl {
             menu=true;
             const auto command=LumeWidgetMenu::ShowOrganizer(window.Handle(),point,
                 c->mode==organizer::Mode::Collapsed,c->layout==organizer::Layout::List,c->frosted,c->locked,
-                owner.desktopSource.CanRecycle(paths),!paths.empty(),c->transparent);
+                owner.desktopSource.CanRecycle(paths),!paths.empty(),c->transparent,c->gaussian);
             menu=false;Gdiplus::GdiplusShutdown(token);
             if(command==1){if(ContentId()==tabId)owner.Close(*this,true);}
             else if(command==LumeWidgetMenu::OrganizerDeleteIcon)DeleteIcons(paths);
@@ -1183,10 +1187,14 @@ struct OrganizerSession::Impl {
             if(message==WM_COMMAND){
                 const auto command=LOWORD(w);
                 if(command==CheckFocus||command==MergeCommand||command==LumeWidgetMenu::OrganizerMaterialNone||
+                    command==LumeWidgetMenu::GaussianMaterialCommand||
                     (command>=1&&command<=LumeWidgetMenu::OrganizerDeleteIcon)){Command(command);return 0;}
             }
             if(message==WM_CTLCOLOREDIT&&editor&&reinterpret_cast<HWND>(l)==editor){
-                const auto dc=reinterpret_cast<HDC>(w);SetTextColor(dc,RGB(255,255,255));
+                const auto dc=reinterpret_cast<HDC>(w);
+                const auto* collection=Collection();
+                const auto textColor=collection&&collection->textColor>=0?collection->textColor:0xffffff;
+                ::SetTextColor(dc,RGB(textColor>>16,textColor>>8,textColor));
                 // Original organizer inputs: transparent search, white 6% title.
                 const BYTE channel=editorMatte?255:editorKind==TitleEditor?15:0;
                 const auto color=RGB(channel,channel,channel);SetBkColor(dc,color);SetDCBrushColor(dc,color);
@@ -1639,8 +1647,11 @@ struct OrganizerSession::Impl {
             collections.push_back({{"id",c.id},{"title",c.title},{"enabled",c.enabled},
                 {"running",owner&&Handle(owner->id)!=nullptr},{"count",c.items.size()}});
         }
+        widget::Preferences appearance;
+        if(host){appearance.frosted=host->frosted;appearance.transparent=host->transparent;appearance.gaussian=host->gaussian;}
         nlohmann::json value={{"version",1},{"type","organizer-state"},{"enabled",item?item->enabled:false},
-            {"running",Running()},{"locked",host?host->locked:false},{"material",host&&host->transparent?"none":host&&host->frosted?"frosted-glass":"liquid-glass"},
+            {"running",Running()},{"locked",host?host->locked:false},{"material",widget::MaterialName(appearance)},
+            {"textColor",host&&host->textColor>=0?lume::text::Utf8(widget_session::ColorText(host->textColor)):std::string{}},
             {"materialStatus",status},
             {"loadStatus",loaded.state==organizer::LoadState::Loaded?"loaded":loaded.state==organizer::LoadState::Recovered?"recovered":
                 loaded.state==organizer::LoadState::Failed?"failed":"fresh"},{"error",error},{"width",width},
@@ -1821,12 +1832,15 @@ struct OrganizerSession::Impl {
         const auto bounds=source.window.Bounds();const auto* collection=source.Collection();
         const bool frosted=collection&&collection->frosted;
         const bool transparent=collection&&collection->transparent;
+        const bool gaussian=collection&&collection->gaussian;
+        const int textColor=collection?collection->textColor:-1;
         const bool ok=Apply([&](auto& value){
             const auto change=organizer::CreateCollection(value,id,u8"新建收纳",
                 organizer::Bounds{bounds.x+32,bounds.y+32,organizer::NewCollectionDefaultWidth,organizer::NewCollectionDefaultHeight});
             if(change==organizer::Change::Changed){
                 auto* added=organizer::Find(value,id);
                 added->frosted=frosted;added->transparent=transparent;
+                added->gaussian=gaussian;added->textColor=textColor;
             }
         });
         if(ok&&!organizer::Find(state,id)){error="limit";Publish(true);}else Publish(!ok);
@@ -1899,9 +1913,13 @@ struct OrganizerSession::Impl {
         switch(command){
             case ui::PageCommand::OrganizerEnable:handled=Apply([&](auto& s){if(automaticDesktop)organizer::EnsureDesktopCollections(s);organizer::Find(s,organizer::DefaultCollectionId)->enabled=true;});break;
             case ui::PageCommand::OrganizerDisable:handled=Apply([](auto& s){organizer::Find(s,organizer::DefaultCollectionId)->enabled=false;});break;
-            case ui::PageCommand::OrganizerLiquidGlass:handled=Apply([&](auto& s){group(s,[](auto& c){c.frosted=false;c.transparent=false;});});break;
-            case ui::PageCommand::OrganizerFrostedGlass:handled=Apply([&](auto& s){group(s,[](auto& c){c.frosted=true;c.transparent=false;});});break;
-            case ui::PageCommand::OrganizerMaterialNone:handled=Apply([&](auto& s){group(s,[](auto& c){c.frosted=false;c.transparent=true;});});break;
+            case ui::PageCommand::OrganizerLiquidGlass:case ui::PageCommand::OrganizerFrostedGlass:
+            case ui::PageCommand::OrganizerGaussianGlass:case ui::PageCommand::OrganizerMaterialNone:
+                handled=Apply([&](auto& s){group(s,[&](auto& c){
+                    c.frosted=command==ui::PageCommand::OrganizerFrostedGlass;
+                    c.gaussian=command==ui::PageCommand::OrganizerGaussianGlass;
+                    c.transparent=command==ui::PageCommand::OrganizerMaterialNone;
+                });});break;
             case ui::PageCommand::OrganizerShowNamesOn:handled=Apply([&](auto& s){group(s,[](auto& c){c.showNames=true;});});break;
             case ui::PageCommand::OrganizerShowNamesOff:handled=Apply([&](auto& s){group(s,[](auto& c){c.showNames=false;});});break;
             case ui::PageCommand::OrganizerReset:handled=Apply([&](auto& s){
@@ -1911,18 +1929,29 @@ struct OrganizerSession::Impl {
         }
         return State(true,handled);
     }
+    std::wstring SetTextColor(int color){
+        const auto* shown=Shown();
+        if(stopped||applying||!shown||color<-1||color>0xffffff)return State();
+        if(shown->textColor==color)return State(true,true);
+        const auto id=shown->id;
+        const bool saved=Apply([&](auto& next){
+            for(auto& collection:next.collections)if(collection.id==id||collection.parent==id)collection.textColor=color;
+        });
+        return State(true,saved);
+    }
+    void ChooseMaterial(Entry& entry,ui::PageCommand command){
+        Select(entry.id);
+        if(const auto request=materialSelection)request(command,entry.window.Handle());
+        else if(const auto reply=HandlePage(command);reply&&notify)notify(*reply,!error.empty());
+    }
     void Native(Entry& entry,WidgetAction action,const widget::Preferences& bounds){
         if(stopped||applying)return;
         if(action==WidgetAction::Settings){Select(entry.id);if(openSettings)openSettings();return;}
         if(!entry.Collection()||action==WidgetAction::Refresh)return;
-        const auto request=materialSelection;
         if(action==WidgetAction::Liquid||action==WidgetAction::Frosted||action==WidgetAction::Transparent){
-            // The choice is applied through the page's command, to this window.
-            Select(entry.id);
             const auto command=action==WidgetAction::Liquid?ui::PageCommand::OrganizerLiquidGlass:
                 action==WidgetAction::Frosted?ui::PageCommand::OrganizerFrostedGlass:ui::PageCommand::OrganizerMaterialNone;
-            if(request)request(command,entry.window.Handle());
-            else if(const auto reply=HandlePage(command);reply&&notify)notify(*reply,!error.empty());
+            ChooseMaterial(entry,command);
             return;
         }
         if(action==WidgetAction::Close){Close(entry);return;}
@@ -2085,6 +2114,7 @@ void OrganizerSession::SetGlassHandlers(std::function<void(uint32_t)> inherit,st
 }
 uint32_t OrganizerSession::SelectedGlassScope()const{return impl_->SelectedGlassScope();}
 std::optional<std::wstring> OrganizerSession::HandlePage(ui::PageCommand c){return impl_->HandlePage(c);}
+std::wstring OrganizerSession::SetTextColor(int color){return impl_->SetTextColor(color);}
 std::optional<std::wstring> OrganizerSession::RenameFromPage(const ui::OrganizerRenamePageCommand& command){
     return impl_->RenameFromPage(command);
 }

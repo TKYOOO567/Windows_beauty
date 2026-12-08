@@ -10,6 +10,7 @@ public:
 	// ShowActions: 11 打开设置，其余命令保持调用方约定。
 	// createLabel: "新建天气" and the like, the first entry when given; it returns CreateCommand.
 	static constexpr UINT CreateCommand = 1460;
+    static constexpr UINT GaussianMaterialCommand = 1461;
 	static UINT ShowActions(HWND owner, POINT position, bool canRefresh, bool canCreate, bool compact = false, bool list = false, bool frosted = false, bool canMaterial = false, bool locked = false, bool canCalendarTheme = false, int calendarTheme = 0, bool solid = false, const wchar_t* createLabel = nullptr, bool none = false, bool supportsNone = true);
 	static UINT Show(HWND owner, POINT position, int x, int y,
 		int scalePercent, bool locked, int timeStyle = 0, int material = -1);
@@ -17,10 +18,11 @@ public:
 	static UINT ShowRadial(HWND owner, POINT position, bool frosted, bool none = false);
     static constexpr UINT OrganizerRemoveIcon=13, OrganizerDeleteIcon=14, OrganizerMaterialNone=93;
     static UINT ShowOrganizer(HWND, POINT, bool collapsed, bool list, bool frosted, bool locked,
-                              bool canDelete = false, bool canRemove = false, bool none = false);
+                              bool canDelete = false, bool canRemove = false, bool none = false, bool gaussian = false);
     // 50 edit, 51 delete, 52 new task, 53 new checklist; other widget commands unchanged.
     static UINT ShowTodayTodo(HWND, POINT, bool item, bool writable, bool canCreate, bool frosted, bool locked, bool solid = false, bool none = false);
-    static UINT ShowNotes(HWND owner, POINT position, bool frosted, bool locked);
+    static constexpr UINT NotesTextColorCommand = 1462, NotesResetTextColorCommand = 1463;
+    static UINT ShowNotes(HWND owner, POINT position, bool frosted, bool locked, bool gaussian = false, bool customText = false);
     enum DockSystemCommand : UINT { AddStartMenu = 60, AddThisPC, AddRecycleBin, AddControlPanel, AddNetwork, AddUserFolder };
     // Material submenu adds "无材质" (command 7) for a Dock without glass.
     static UINT ShowDock(HWND owner, POINT position, bool frosted, bool none = false, bool startPinned = true);

@@ -71,6 +71,7 @@ public:
     // Every widget of the kind, the closed slots left out.
     template<class Visit> void ForEach(Visit&& visit) { for (auto& item : items_) if (item) visit(*item); }
     Session& Selected() { return *items_[Shown()]; }
+    std::wstring SetTextColor(int rgb) { return Tagged(Selected().SetTextColor(rgb)); }
     const Session& Selected() const { return *items_[Shown()]; }
     HWND Handle() const { return items_[0]->Handle(); }
 

@@ -75,6 +75,7 @@ struct WidgetCanvas::State {
     float scale=1,offsetX=0,offsetY=0;
     unsigned clips=0;
     std::uint64_t generation=0;
+    std::optional<std::uint32_t> textColor;
     ~State(){if(drawing){while(clips){target->PopAxisAlignedClip();--clips;}target->EndDraw();}}
     void Color(std::uint32_t rgb,float alpha){brush->SetColor(D2D1::ColorF(rgb,std::clamp(alpha,0.f,1.f)));}
     IDWriteTextFormat* Format(float size,WidgetTextWeight weight,WidgetTextAlign align,std::wstring_view text,bool serif=false){
@@ -119,7 +120,7 @@ struct WidgetCanvas::State {
 };
 WidgetCanvas::WidgetCanvas():state_(std::make_unique<State>()){}
 WidgetCanvas::~WidgetCanvas()=default;
-bool WidgetCanvas::Begin(float width,float height,unsigned dpi){
+bool WidgetCanvas::Begin(float width,float height,unsigned dpi,std::optional<std::uint32_t> textColor){
     auto& s=*state_;
     if(s.drawing||!dpi||dpi>768||!std::isfinite(width)||!std::isfinite(height)||width<=0||height<=0)return false;
     const double pixelWidth=std::round(static_cast<double>(width)*dpi/96),pixelHeight=std::round(static_cast<double>(height)*dpi/96);
@@ -137,7 +138,7 @@ bool WidgetCanvas::Begin(float width,float height,unsigned dpi){
         }
         s.width=w;s.height=h;s.dpi=dpi;++s.generation;
     }
-    s.scale=1;s.offsetX=s.offsetY=0;
+    s.scale=1;s.offsetX=s.offsetY=0;s.textColor=textColor;
     s.target->BeginDraw();s.target->SetTransform(D2D1::Matrix3x2F::Identity());s.target->Clear(D2D1::ColorF(0,0,0,0));
     for(auto& image:s.preparedImages)image.used=false;
     for(auto& image:s.frameImages)image.used=false;
@@ -172,7 +173,7 @@ void WidgetCanvas::Text(const std::wstring& text,WidgetRect r,float size,std::ui
     // Keep glyph edges crisp at small sizes; the transparent surface already
     // provides enough contrast without a second offset glyph pass.
     s.Color(0,.12f*alpha);auto shadow=r;shadow.y+=1;draw(shadow);
-    s.Color(rgb,alpha);draw(r);
+    s.Color(s.textColor.value_or(rgb),alpha);draw(r);
 }
 void WidgetCanvas::SerifText(const std::wstring& text,WidgetRect r,float size,std::uint32_t rgb,float alpha,WidgetTextWeight weight,WidgetTextAlign align){
     auto& s=*state_;if(!s.drawing||text.empty()||r.width<=0||r.height<=0||!std::isfinite(size)||size<=0)return;
@@ -190,7 +191,7 @@ void WidgetCanvas::SerifText(const std::wstring& text,WidgetRect r,float size,st
     Com<IDWriteRenderingParams> previous;
     s.target->GetTextRenderingParams(previous.Put());
     if(s.serifRendering.value)s.target->SetTextRenderingParams(s.serifRendering.value);
-    s.Color(rgb,alpha);
+    s.Color(s.textColor.value_or(rgb),alpha);
     s.target->DrawText(text.data(),static_cast<UINT32>(text.size()),format,Rect(r),s.brush.value,D2D1_DRAW_TEXT_OPTIONS_CLIP);
     s.target->SetTextRenderingParams(previous.value);
 }
@@ -235,7 +236,7 @@ void WidgetCanvas::WrappedText(const std::wstring& text,WidgetRect r,float size,
     s.target->PushAxisAlignedClip(Rect(r),D2D1_ANTIALIAS_MODE_ALIASED);
     s.Color(0,.12f*alpha);
     s.target->DrawTextLayout(D2D1::Point2F(r.x,r.y+1),layout->layout.value,s.brush.value,D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    s.Color(rgb,alpha);
+    s.Color(s.textColor.value_or(rgb),alpha);
     s.target->DrawTextLayout(D2D1::Point2F(r.x,r.y),layout->layout.value,s.brush.value,D2D1_DRAW_TEXT_OPTIONS_CLIP);
     s.target->PopAxisAlignedClip();
 }

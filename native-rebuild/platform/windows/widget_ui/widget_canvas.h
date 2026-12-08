@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,8 @@ public:
     ~WidgetCanvas();
     WidgetCanvas(const WidgetCanvas&)=delete;
     WidgetCanvas& operator=(const WidgetCanvas&)=delete;
-    bool Begin(float width,float height,unsigned dpi);
+    // An optional color controls text foreground for this frame.
+    bool Begin(float width,float height,unsigned dpi,std::optional<std::uint32_t> textColor={});
     bool Finish(WidgetBitmap&);
     void Text(const std::wstring&,WidgetRect,float size,std::uint32_t rgb=0xffffff,
               float alpha=1,bool semibold=false,WidgetTextAlign align=WidgetTextAlign::Left);

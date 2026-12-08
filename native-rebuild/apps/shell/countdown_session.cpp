@@ -70,6 +70,7 @@ struct CountdownSession::Impl{
         ports.type="countdown";ports.windowTitle=L"Lume 倒数日";
         ports.enable=ui::PageCommand::CountdownEnable;ports.disable=ui::PageCommand::CountdownDisable;
         ports.liquid=ui::PageCommand::CountdownLiquidGlass;ports.frosted=ui::PageCommand::CountdownFrostedGlass;ports.none=ui::PageCommand::CountdownMaterialNone;
+        ports.gaussian=ui::PageCommand::CountdownGaussianGlass;
         ports.reset=ui::PageCommand::CountdownReset;
         ports.draw=[this](WidgetCanvas& canvas,float w,float h){
             shownDay=today();DrawCountdown(canvas,w,h,countdown::Read(stored.event,shownDay),stored.look);
@@ -203,6 +204,7 @@ void CountdownSession::SetCreateHandler(std::function<void()> handler){impl_->sh
 void CountdownSession::SetGlassScope(uint32_t scope){impl_->shell.SetGlassScope(scope);}
 void CountdownSession::SetEditor(Editor editor){impl_->editor=std::move(editor);}
 std::optional<std::wstring> CountdownSession::HandlePage(ui::PageCommand command,HWND owner){return impl_->HandlePage(command,owner);}
+std::wstring CountdownSession::SetTextColor(int rgb){return impl_->shell.SetTextColor(rgb);}
 std::wstring CountdownSession::State()const{return impl_->shell.State();}
 void CountdownSession::Shutdown(){impl_->shell.Shutdown();}
 bool CountdownSession::Running()const{return impl_->shell.Running();}

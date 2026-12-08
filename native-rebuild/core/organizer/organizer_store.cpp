@@ -88,6 +88,8 @@ bool Encode(const State& state,std::string& output){
                 row["desktopRole"]=collection.desktopRole==DesktopRole::Applications?"applications":"files";
             if(!collection.dismissed.empty())row["dismissed"]=collection.dismissed;
             if(collection.glassSlot)row["glassSlot"]=collection.glassSlot;
+            if(collection.gaussian)row["gaussian"]=true;
+            if(collection.textColor>=0)row["textColor"]=collection.textColor;
             collections.push_back(std::move(row));
         }
         Json document{{"version",2},{"collections",std::move(collections)}};
@@ -152,7 +154,7 @@ bool Decode(std::string_view text,State& output,const TextKey& pathKey){
         }
         for(const auto& input:rows){
             if(!HasKeys(input,{"id","version","title","bounds","enabled","mode","layout","items"},
-                    {"locked","frosted","transparent","parent","active","iconScale","iconSpacing","showNames","accent","desktopRole","dismissed","glassSlot"})||
+                    {"locked","frosted","transparent","parent","active","iconScale","iconSpacing","showNames","accent","desktopRole","dismissed","glassSlot","gaussian","textColor"})||
                 input.contains("locked")!=input.contains("frosted")||
                 !input.at("id").is_string()||!input.at("title").is_string()||
                 !input.at("enabled").is_boolean()||!input.at("items").is_array()||
@@ -167,6 +169,13 @@ bool Decode(std::string_view text,State& output,const TextKey& pathKey){
             collection.frosted=input.value("frosted",false);
             if(input.contains("transparent")&&!input.at("transparent").is_boolean())return false;
             collection.transparent=input.value("transparent",false);
+            if(input.contains("gaussian")&&!input.at("gaussian").is_boolean())return false;
+            collection.gaussian=input.value("gaussian",false);
+            if(input.contains("textColor")){
+                const auto& color=input.at("textColor");
+                if(!color.is_number_integer()||color<-1||color>0xffffff)return false;
+                collection.textColor=color.get<int>();
+            }
             if(input.contains("accent")){
                 const auto accent=ParseAccent(input.at("accent"));
                 if(!accent)return false;

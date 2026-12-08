@@ -85,7 +85,7 @@ struct IslandTodoSource {
     std::function<std::optional<IslandTodo>(const std::string&)> find;
 };
 // None keeps the classic opaque black capsule.
-enum class IslandMaterial { None, Liquid, Frosted };
+enum class IslandMaterial { None, Liquid, Frosted, Gaussian };
 enum class IslandAnimationSpeed { Slow, Normal, Fast };
 enum class IslandBounce { Subtle, Normal, Bouncy };
 inline unsigned SnapIslandHoverDelay(unsigned ms) { return ms<100?100:ms>1000?1000:((ms+25)/50)*50; }
@@ -196,7 +196,7 @@ public:
     // Copy the actual composed foreground for rendering verification.
     WidgetBitmap Frame() const;
     // Same drawing code, isolated canvas: no HWND, timers, hooks or live state changes.
-    IslandPreviewFrame Preview(const IslandDisplay&,bool expanded,float advanceSeconds=0);
+    IslandPreviewFrame Preview(const IslandDisplay&,bool expanded,float advanceSeconds=0,int textColor=-1);
     void ReleasePreview();
     // Latest sample used by the compact widgets.
     std::optional<performance::Snapshot> PerformanceReading() const;

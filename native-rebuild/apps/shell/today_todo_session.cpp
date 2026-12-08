@@ -43,7 +43,7 @@ struct TodayTodoSession::Impl {
         if(root!=this)return root->State(applied,saved);
         auto visibleError=error;
         if(visibleError.empty())for(const auto& child:children)if(child&&child->prefs.enabled&&!child->error.empty()){visibleError=child->error;break;}
-        auto json=widget_session::StateJson({"todayTodo",Enabled(),Running(),prefs.locked,prefs.transparent?"none":prefs.solid?"solid":prefs.frosted?"frosted-glass":"liquid-glass",window.MaterialState(),loaded.state,visibleError,prefs.width,prefs.height,applied,saved&&visibleError.empty()});
+        auto json=widget_session::StateJson({"todayTodo",Enabled(),Running(),prefs.locked,widget::MaterialName(prefs),window.MaterialState(),loaded.state,visibleError,prefs.width,prefs.height,applied,saved&&visibleError.empty()},prefs.textColor);
         json.pop_back();
         return json+L",\"color\":\""+widget_session::ColorText(prefs.panelColor)+L"\"}";
     }
@@ -128,6 +128,25 @@ struct TodayTodoSession::Impl {
         }
         prefs=next;loaded.state=widget::LoadState::Loaded;error.clear();applying=false;return true;
     }
+    std::wstring SetTextColor(int rgb) {
+        if(root!=this)return root->SetTextColor(rgb);
+        if(stopped||applying)return State();
+        std::vector<std::pair<Impl*,widget::Preferences>> changed;
+        const auto set=[&](Impl& list){
+            const auto before=list.prefs;
+            auto next=before;next.textColor=rgb;
+            if(!list.Apply(next))return false;
+            changed.emplace_back(&list,before);return true;
+        };
+        bool saved=true;
+        for(auto& child:children)if(child&&!set(*child)){saved=false;break;}
+        if(saved)saved=set(*this);
+        if(!saved){
+            for(auto i=changed.rbegin();i!=changed.rend();++i)if(!i->first->Apply(i->second))error=L"rollback";
+            if(error.empty())error=L"save";
+        }
+        return State(true,saved);
+    }
     std::optional<std::wstring> HandlePage(ui::PageCommand command){
         if(stopped||applying)return {};
         if(command==ui::PageCommand::Ready)return State();
@@ -135,10 +154,11 @@ struct TodayTodoSession::Impl {
         switch(command){
             case ui::PageCommand::TodayTodoEnable:next.enabled=true;break;
             case ui::PageCommand::TodayTodoDisable:next.enabled=false;break;
-            case ui::PageCommand::TodayTodoLiquidGlass:next.frosted=false;next.transparent=false;next.solid=false;break;
-            case ui::PageCommand::TodayTodoFrostedGlass:next.frosted=true;next.transparent=false;next.solid=false;break;
-            case ui::PageCommand::TodayTodoSolid:next.solid=true;next.transparent=false;break;
-            case ui::PageCommand::TodayTodoMaterialNone:next.frosted=false;next.transparent=true;next.solid=false;break;
+            case ui::PageCommand::TodayTodoLiquidGlass:next.gaussian=false;next.frosted=false;next.transparent=false;next.solid=false;break;
+            case ui::PageCommand::TodayTodoFrostedGlass:next.gaussian=false;next.frosted=true;next.transparent=false;next.solid=false;break;
+            case ui::PageCommand::TodayTodoSolid:next.gaussian=false;next.solid=true;next.transparent=false;break;
+            case ui::PageCommand::TodayTodoGaussianGlass:next.gaussian=true;next.frosted=false;next.transparent=false;next.solid=false;break;
+            case ui::PageCommand::TodayTodoMaterialNone:next.gaussian=false;next.frosted=false;next.transparent=true;next.solid=false;break;
             case ui::PageCommand::TodayTodoReset:next=widget::Defaults(Limits);next.enabled=prefs.enabled;break;
             default:return {};
         }
@@ -152,10 +172,11 @@ struct TodayTodoSession::Impl {
         if(root==this)for(auto& child:children)if(child){
             auto value=child->prefs;
             if(command==ui::PageCommand::TodayTodoDisable)value.enabled=false;
-            else if(command==ui::PageCommand::TodayTodoLiquidGlass){value.frosted=false;value.transparent=false;value.solid=false;}
-            else if(command==ui::PageCommand::TodayTodoFrostedGlass){value.frosted=true;value.transparent=false;value.solid=false;}
-            else if(command==ui::PageCommand::TodayTodoSolid){value.solid=true;value.transparent=false;}
-            else if(command==ui::PageCommand::TodayTodoMaterialNone){value.frosted=false;value.transparent=true;value.solid=false;}
+            else if(command==ui::PageCommand::TodayTodoLiquidGlass){value.gaussian=false;value.frosted=false;value.transparent=false;value.solid=false;}
+            else if(command==ui::PageCommand::TodayTodoFrostedGlass){value.gaussian=false;value.frosted=true;value.transparent=false;value.solid=false;}
+            else if(command==ui::PageCommand::TodayTodoSolid){value.gaussian=false;value.solid=true;value.transparent=false;}
+            else if(command==ui::PageCommand::TodayTodoGaussianGlass){value.gaussian=true;value.frosted=false;value.transparent=false;value.solid=false;}
+            else if(command==ui::PageCommand::TodayTodoMaterialNone){value.gaussian=false;value.frosted=false;value.transparent=true;value.solid=false;}
             else continue;
             if(!apply(*child,value)){saved=false;break;}
         }
@@ -171,10 +192,11 @@ struct TodayTodoSession::Impl {
         if(!target||target->stopped||target->applying)return {};
         auto next=target->prefs;
         switch(command){
-            case ui::PageCommand::TodayTodoLiquidGlass:next.frosted=false;next.transparent=false;next.solid=false;break;
-            case ui::PageCommand::TodayTodoFrostedGlass:next.frosted=true;next.transparent=false;next.solid=false;break;
-            case ui::PageCommand::TodayTodoSolid:next.solid=true;next.transparent=false;break;
-            case ui::PageCommand::TodayTodoMaterialNone:next.frosted=false;next.transparent=true;next.solid=false;break;
+            case ui::PageCommand::TodayTodoLiquidGlass:next.gaussian=false;next.frosted=false;next.transparent=false;next.solid=false;break;
+            case ui::PageCommand::TodayTodoFrostedGlass:next.gaussian=false;next.frosted=true;next.transparent=false;next.solid=false;break;
+            case ui::PageCommand::TodayTodoSolid:next.gaussian=false;next.solid=true;next.transparent=false;break;
+            case ui::PageCommand::TodayTodoGaussianGlass:next.gaussian=true;next.frosted=false;next.transparent=false;next.solid=false;break;
+            case ui::PageCommand::TodayTodoMaterialNone:next.gaussian=false;next.frosted=false;next.transparent=true;next.solid=false;break;
             default:return {};
         }
         const bool saved=target->Apply(next);return State(true,saved);
@@ -274,7 +296,7 @@ struct TodayTodoSession::Impl {
         const int left=std::clamp<int>((owner.left+owner.right-width)/2,work.left,work.right-width);
         const int top=std::clamp<int>((owner.top+owner.bottom-height)/2,work.top,work.bottom-height);
         const RECT host{left,top,left+width,top+height};calendar::Preferences appearance;
-        appearance.ActiveAppearance().material=prefs.frosted?calendar::Material::FrostedGlass:calendar::Material::LiquidGlass;
+        appearance.ActiveAppearance().material=prefs.gaussian?calendar::Material::GaussianGlass:prefs.frosted?calendar::Material::FrostedGlass:calendar::Material::LiquidGlass;
         const auto guard=alive;
         const bool ok=editor.Open(instance,hwnd,host,dpi,appearance,*todos.time,seed,todos.now(),existing,
             [this,guard](const todo::Command& command){
@@ -293,7 +315,8 @@ struct TodayTodoSession::Impl {
             if(children[i]&&children[i]->prefs.enabled)continue;
             if(!children[i])children[i]=std::make_unique<Impl>(instance,path+".instance-"+std::to_string(i+1)+".json",notify,openSettings,todos,&Files(),openTodoEditor,this);
             auto next=widget::Defaults(Limits);const auto bounds=source.window.Bounds();
-            next.enabled=true;next.frosted=source.prefs.frosted;next.solid=source.prefs.solid;next.panelColor=source.prefs.panelColor;next.placed=true;
+            next.enabled=true;next.frosted=source.prefs.frosted;next.gaussian=source.prefs.gaussian;
+            next.transparent=source.prefs.transparent;next.textColor=source.prefs.textColor;next.solid=source.prefs.solid;next.panelColor=source.prefs.panelColor;next.placed=true;
             const auto dpi=GetDpiForWindow(source.window.Handle());const int step=MulDiv(32*static_cast<int>(i+1),dpi,96);
             next.x=bounds.x+step;next.y=bounds.y+step;MONITORINFO monitor{sizeof(monitor)};
             if(GetMonitorInfoW(MonitorFromWindow(source.window.Handle(),MONITOR_DEFAULTTONEAREST),&monitor)){
@@ -359,6 +382,7 @@ void TodayTodoSession::SetMaterialSelectionHandler(MaterialSelectionHandler hand
 std::optional<std::wstring> TodayTodoSession::HandleMaterialSelection(ui::PageCommand command,HWND source){return impl_->HandleMaterialSelection(command,source);}
 std::optional<std::wstring> TodayTodoSession::HandlePage(ui::PageCommand command){return impl_->HandlePage(command);}
 std::wstring TodayTodoSession::EditColor(HWND owner){return impl_->EditColor(owner);}
+std::wstring TodayTodoSession::SetTextColor(int rgb){return impl_->SetTextColor(rgb);}
 std::wstring TodayTodoSession::State()const{return impl_->State();}
 void TodayTodoSession::Shutdown(){impl_->Shutdown();}
 bool TodayTodoSession::Running()const{return impl_->Running();}

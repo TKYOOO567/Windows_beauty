@@ -1,4 +1,5 @@
 #include "apps/shell/radial_session.h"
+#include "apps/shell/widget_session_common.h"
 #include "platform/windows/local_settings_file_store.h"
 #include "platform/windows/radial/radial_shortcut.h"
 #include "platform/windows/radial/radial_window.h"
@@ -21,6 +22,11 @@ bool StartScreenshot(capture::ScreenshotEditor& editor,unsigned trigger){
 const char* MaterialStatus(WidgetMaterialState state){
     switch(state){case WidgetMaterialState::Ready:return "native-ready";case WidgetMaterialState::Starting:return "native-starting";
         case WidgetMaterialState::TransparentFallback:return "transparent-fallback";default:return "inactive";}
+}
+void SetMaterial(radial::Preferences& prefs,ui::PageCommand command){
+    prefs.transparent=command==ui::PageCommand::RadialMaterialNone;
+    prefs.frosted=command==ui::PageCommand::RadialFrostedGlass;
+    prefs.gaussian=command==ui::PageCommand::RadialGaussianGlass;
 }
 }
 struct RadialSession::Impl {
@@ -69,7 +75,8 @@ struct RadialSession::Impl {
     bool Running()const{return ready&&(options.verification||shortcut.Running());}
     std::wstring State(bool applied=false,bool saved=false)const{
         const auto text=nlohmann::json{{"version",1},{"type","radial-state"},{"enabled",prefs.enabled},
-            {"running",Running()},{"visible",window.Visible()},{"material",prefs.transparent?"none":prefs.frosted?"frosted-glass":"liquid-glass"},
+            {"running",Running()},{"visible",window.Visible()},{"material",prefs.transparent?"none":prefs.gaussian?"gaussian-glass":prefs.frosted?"frosted-glass":"liquid-glass"},
+            {"textColor",widget_session::TextColorString(prefs.textColor)},
             {"shortcutCode",prefs.shortcutCode},{"materialStatus",MaterialStatus(window.MaterialState())},
             {"loadStatus",load},{"error",error},{"result",applied?"applied":"snapshot"},{"saved",saved}}.dump();
         return std::wstring(text.begin(),text.end());
@@ -83,7 +90,7 @@ struct RadialSession::Impl {
         if(!options.verification&&!shortcut.Start(window.Handle(),value.shortcutCode,capturing))return false;
         shortcut.Configure(value.shortcutCode);ready=true;
         shortcut.Pause(capturing);
-        return window.Paint(value.frosted,value.transparent);
+        return window.Paint(value);
     }
     bool Restore(){if(stopped)return false;applying=true;const bool ok=Runtime(prefs);applying=false;
         if(!ok){ready=false;shortcut.Stop();window.Stop();error="runtime";}return ok;}
@@ -109,7 +116,7 @@ struct RadialSession::Impl {
             if(window.Visible()){Hide();return;}
             POINT point{};
             if(Running()&&!capturing&&GetCursorPos(&point)&&Desktop(point)){
-                if(!window.Show(point,prefs.frosted,prefs.transparent)){error="runtime";Changed();}
+                if(!window.Show(point,prefs)){error="runtime";Changed();}
             }
             return;
         }
@@ -130,15 +137,13 @@ struct RadialSession::Impl {
         }
         if(command==11||command==13){Hide();if(settings)settings(command==13);return;}
         const auto request=materialSelection;
-        if(request&&(command==7||command==8||command==9)){
-            request(command==7?ui::PageCommand::RadialMaterialNone:
-                command==8?ui::PageCommand::RadialLiquidGlass:ui::PageCommand::RadialFrostedGlass,window.Handle());return;
-        }
+        using ui::PageCommand;
+        const auto material=command==7?PageCommand::RadialMaterialNone:command==8?PageCommand::RadialLiquidGlass:
+            command==9?PageCommand::RadialFrostedGlass:PageCommand::Invalid;
+        if(request&&material!=PageCommand::Invalid){request(material,window.Handle());return;}
         auto next=prefs;
         if(command==1)next.enabled=false;
-        else if(command==8){next.frosted=false;next.transparent=false;}
-        else if(command==9){next.frosted=true;next.transparent=false;}
-        else if(command==7){next.frosted=false;next.transparent=true;}
+        else if(material!=PageCommand::Invalid)SetMaterial(next,material);
         else if(command==10){next={};next.enabled=prefs.enabled;}
         else return;
         const bool saved=Apply(next);if(notify)notify(State(saved,saved),!saved);
@@ -157,9 +162,8 @@ struct RadialSession::Impl {
         else switch(command){
             case PageCommand::RadialEnable:next.enabled=true;break;
             case PageCommand::RadialDisable:next.enabled=false;break;
-            case PageCommand::RadialLiquidGlass:next.frosted=false;next.transparent=false;break;
-            case PageCommand::RadialFrostedGlass:next.frosted=true;next.transparent=false;break;
-            case PageCommand::RadialMaterialNone:next.frosted=false;next.transparent=true;break;
+            case PageCommand::RadialLiquidGlass:case PageCommand::RadialFrostedGlass:
+            case PageCommand::RadialGaussianGlass:case PageCommand::RadialMaterialNone:SetMaterial(next,command);break;
             case PageCommand::RadialReset:next={};next.enabled=prefs.enabled;break;
             default:return {};
         }
@@ -173,6 +177,12 @@ RadialSession::~RadialSession()=default;
 bool RadialSession::Restore(){return impl_->Restore();}
 void RadialSession::SetMaterialSelectionHandler(MaterialSelectionHandler handler){impl_->materialSelection=std::move(handler);}
 std::optional<std::wstring> RadialSession::HandlePage(ui::PageCommand command){return impl_->HandlePage(command);}
+std::wstring RadialSession::SetTextColor(int color){
+    auto next=impl_->prefs;next.textColor=color;
+    if(!radial::Valid(next)||impl_->stopped)return impl_->State();
+    const bool saved=color==impl_->prefs.textColor||impl_->Apply(next);
+    return impl_->State(saved,saved);
+}
 std::wstring RadialSession::State()const{return impl_->State();}
 bool RadialSession::Running()const{return impl_->Running();}
 HWND RadialSession::Handle()const{return impl_->window.Handle();}

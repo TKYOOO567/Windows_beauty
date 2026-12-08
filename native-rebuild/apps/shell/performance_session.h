@@ -26,6 +26,7 @@ public:
     // or the unchanged one when the picker was cancelled.
     std::wstring EditColor(HWND owner);
     std::wstring State()const;
+    std::wstring SetTextColor(int rgb);
     void Shutdown();
     bool Running()const;
     HWND Handle()const;

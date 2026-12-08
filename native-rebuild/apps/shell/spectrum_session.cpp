@@ -66,7 +66,7 @@ struct SpectrumSession::Impl{
     }
     std::wstring State(bool applied=false,bool saved=false)const{
         const auto& w=prefs.window;
-        auto json=widget_session::StateJson({"spectrum",w.enabled,Running(),w.locked,"none",window.MaterialState(),
+        auto json=widget_session::StateJson({"spectrum",w.enabled,Running(),w.locked,w.gaussian?"gaussian-glass":"none",window.MaterialState(),
             loaded.state,error,w.width,w.height,applied,saved});
         json.pop_back();
         const auto bar=[](const spectrum::BarStyle& b){
@@ -170,6 +170,8 @@ struct SpectrumSession::Impl{
         else switch(command){
             case PageCommand::SpectrumEnable:next.window.enabled=true;break;
             case PageCommand::SpectrumDisable:next.window.enabled=false;break;
+            case PageCommand::SpectrumGaussianGlass:next.window.gaussian=true;next.window.frosted=false;next.window.transparent=false;next.window.solid=false;break;
+            case PageCommand::SpectrumMaterialNone:next.window.gaussian=false;break;
             case PageCommand::SpectrumStylePulse:next.style=spectrum::Style::Pulse;break;
             case PageCommand::SpectrumStyleBlocks:next.style=spectrum::Style::Blocks;break;
             case PageCommand::SpectrumStyleWaves:next.style=spectrum::Style::Waves;break;

@@ -140,6 +140,7 @@ struct MomentsSession::Impl{
         ports.type="moments";ports.windowTitle=L"Lume 时光";
         ports.enable=ui::PageCommand::MomentsEnable;ports.disable=ui::PageCommand::MomentsDisable;
         ports.liquid=ui::PageCommand::MomentsLiquidGlass;ports.frosted=ui::PageCommand::MomentsFrostedGlass;ports.none=ui::PageCommand::MomentsMaterialNone;
+        ports.gaussian=ui::PageCommand::MomentsGaussianGlass;
         ports.reset=ui::PageCommand::MomentsReset;
         ports.dropFiles=true;
         ports.draw=[this](WidgetCanvas& canvas,float w,float h){Draw(canvas,w,h);};
@@ -367,6 +368,7 @@ void MomentsSession::SetMaterialSelectionHandler(MaterialSelectionHandler handle
 void MomentsSession::SetCreateHandler(std::function<void()> handler){impl_->shell.SetCreateHandler(std::move(handler));}
 void MomentsSession::SetGlassScope(uint32_t scope){impl_->shell.SetGlassScope(scope);}
 std::optional<std::wstring> MomentsSession::HandlePage(ui::PageCommand command,HWND owner){return impl_->HandlePage(command,owner);}
+std::wstring MomentsSession::SetTextColor(int rgb){return impl_->shell.SetTextColor(rgb);}
 std::wstring MomentsSession::State()const{return impl_->shell.State();}
 void MomentsSession::Shutdown(){impl_->shell.Shutdown();}
 bool MomentsSession::Running()const{return impl_->shell.Running();}

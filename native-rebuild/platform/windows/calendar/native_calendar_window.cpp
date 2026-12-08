@@ -170,7 +170,8 @@ void NativeCalendarWindow::UpdateMaterial() {
     const auto selection=preferences_.MaterialChoice();
     if(selection==calendar::Material::Solid||selection==calendar::Material::None){if(material_.State()!=WidgetMaterialState::Detached)material_.Detach();return;}
     LumeMaterialParameters p{};p.size=sizeof(p);p.owner=window_;
-    p.frosted=selection==calendar::Material::FrostedGlass;p.studioScope=glassScope_;
+    p.frosted=selection==calendar::Material::GaussianGlass?LumeMaterialGaussianGlass:selection==calendar::Material::FrostedGlass?1u:0u;
+    p.studioScope=glassScope_;
     const auto rgb=preferences_.TextColor().rgb;
     p.opticalProfile=1;p.lightForeground=299*((rgb>>16)&255)+587*((rgb>>8)&255)+114*(rgb&255)>=128000;
     const bool island=preferences_.theme==calendar::Theme::Island;

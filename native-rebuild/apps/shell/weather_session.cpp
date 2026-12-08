@@ -1,4 +1,5 @@
 #include "apps/shell/weather_session.h"
+#include "apps/shell/widget_session_common.h"
 #include "platform/windows/local_settings_file_store.h"
 #include "platform/windows/weather/weather_backend.h"
 #include "platform/windows/weather/weather_view.h"
@@ -84,7 +85,8 @@ struct WeatherSession::Impl {
             loaded.state==widget::LoadState::Failed?"failed":"fresh";
         nlohmann::json value{
             {"version",1},{"type","weather-state"},{"enabled",prefs.window.enabled},{"running",Running()},
-            {"locked",prefs.window.locked},{"material",prefs.window.transparent?"none":prefs.window.frosted?"frosted-glass":"liquid-glass"},
+            {"locked",prefs.window.locked},{"material",widget::MaterialName(prefs.window)},
+            {"textColor",widget_session::TextColorString(prefs.window.textColor)},
             {"materialStatus",status},{"loadStatus",load},{"error",error},{"city",prefs.city},{"style",std::to_string(prefs.style)},
             {"width",prefs.window.width},{"height",prefs.window.height},{"result",applied?"applied":"snapshot"},{"saved",saved},
             {"loading",reading.loading},{"weatherError",DataError(reading.error)},{"cacheWriteFailed",reading.cacheWriteFailed},
@@ -184,6 +186,10 @@ struct WeatherSession::Impl {
         worker.Refresh();reading=worker.Latest();tooltip.Update(reading);window.Paint();
         if(notify)notify(State(),false);
     }
+    std::wstring SetTextColor(int rgb) {
+        auto next=prefs;next.window.textColor=rgb;
+        const bool saved=Apply(next);return State(true,saved);
+    }
     std::optional<std::wstring> HandlePage(ui::PageCommand command){
         if(stopped||applying)return {};
         if(command==ui::PageCommand::Ready)return State();
@@ -198,9 +204,10 @@ struct WeatherSession::Impl {
         switch(command){
             case PageCommand::WeatherEnable:next.window.enabled=true;break;
             case PageCommand::WeatherDisable:next.window.enabled=false;break;
-            case PageCommand::WeatherLiquidGlass:next.window.frosted=false;next.window.transparent=false;break;
-            case PageCommand::WeatherFrostedGlass:next.window.frosted=true;next.window.transparent=false;break;
-            case PageCommand::WeatherMaterialNone:next.window.frosted=false;next.window.transparent=true;break;
+            case PageCommand::WeatherLiquidGlass:next.window.gaussian=false;next.window.frosted=false;next.window.transparent=false;break;
+            case PageCommand::WeatherFrostedGlass:next.window.gaussian=false;next.window.frosted=true;next.window.transparent=false;break;
+            case PageCommand::WeatherGaussianGlass:next.window.gaussian=true;next.window.frosted=false;next.window.transparent=false;break;
+            case PageCommand::WeatherMaterialNone:next.window.gaussian=false;next.window.frosted=false;next.window.transparent=true;break;
             case PageCommand::WeatherReset:next=weather::Preferences{};next.window.enabled=prefs.window.enabled;break;
             case PageCommand::WeatherCityAuto:next.city="auto";break;
             case PageCommand::WeatherCityBeijing:next.city="beijing";break;
@@ -245,9 +252,9 @@ struct WeatherSession::Impl {
         switch(action){
             case WidgetAction::Close:next.window.enabled=false;break;
             case WidgetAction::Lock:next.window.locked=!next.window.locked;break;
-            case WidgetAction::Liquid:next.window.frosted=false;next.window.transparent=false;break;
-            case WidgetAction::Frosted:next.window.frosted=true;next.window.transparent=false;break;
-            case WidgetAction::Transparent:next.window.frosted=false;next.window.transparent=true;break;
+            case WidgetAction::Liquid:next.window.gaussian=false;next.window.frosted=false;next.window.transparent=false;break;
+            case WidgetAction::Frosted:next.window.gaussian=false;next.window.frosted=true;next.window.transparent=false;break;
+            case WidgetAction::Transparent:next.window.gaussian=false;next.window.frosted=false;next.window.transparent=true;break;
             case WidgetAction::Solid:return;
             case WidgetAction::Reset:next=weather::Preferences{};next.window.enabled=prefs.window.enabled;break;
             case WidgetAction::Bounds:next.window=bounds;break;
@@ -282,6 +289,7 @@ void WeatherSession::SetCreateHandler(std::function<void()> handler){impl_->crea
 void WeatherSession::SetGlassScope(uint32_t scope){impl_->window.SetGlassScope(scope);}
 bool WeatherSession::SetSharedConsumer(bool active){return impl_->SetSharedConsumer(active);}
 std::optional<std::wstring> WeatherSession::HandlePage(ui::PageCommand command){return impl_->HandlePage(command);}
+std::wstring WeatherSession::SetTextColor(int rgb){return impl_->SetTextColor(rgb);}
 std::wstring WeatherSession::State()const{return impl_->State();}
 void WeatherSession::Shutdown(){impl_->Shutdown();}
 bool WeatherSession::Running()const{return impl_->Running();}

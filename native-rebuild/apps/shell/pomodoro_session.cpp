@@ -74,6 +74,7 @@ struct PomodoroSession::Impl{
         ports.type="pomodoro";ports.windowTitle=L"Lume 番茄钟";
         ports.enable=ui::PageCommand::PomodoroEnable;ports.disable=ui::PageCommand::PomodoroDisable;
         ports.liquid=ui::PageCommand::PomodoroLiquidGlass;ports.frosted=ui::PageCommand::PomodoroFrostedGlass;ports.none=ui::PageCommand::PomodoroMaterialNone;
+        ports.gaussian=ui::PageCommand::PomodoroGaussianGlass;
         ports.reset=ui::PageCommand::PomodoroReset;
         ports.draw=[this](WidgetCanvas& canvas,float w,float h){width=w;height=h;DrawPomodoro(canvas,w,h,timer.State(),stored.look,hover,pressed);};
         ports.menu=[this](HWND owner,POINT point,const widget::Preferences& prefs,bool canCreate){
@@ -244,6 +245,7 @@ void PomodoroSession::SetCompletionHandler(std::function<void(pomodoro::Phase)> 
 void PomodoroSession::SetGlassScope(uint32_t scope){impl_->shell.SetGlassScope(scope);}
 std::optional<std::wstring> PomodoroSession::HandlePage(ui::PageCommand command){return impl_->HandlePage(command);}
 std::wstring PomodoroSession::EditColor(HWND owner){return impl_->EditColor(owner);}
+std::wstring PomodoroSession::SetTextColor(int rgb){return impl_->shell.SetTextColor(rgb);}
 std::wstring PomodoroSession::State()const{return impl_->shell.State();}
 void PomodoroSession::Shutdown(){impl_->shell.Shutdown();}
 bool PomodoroSession::Running()const{return impl_->shell.Running();}

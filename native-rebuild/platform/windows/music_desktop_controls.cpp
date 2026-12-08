@@ -471,7 +471,7 @@ struct MusicDesktopControls::Impl {
             switch (action) {
             case WidgetAction::Close: Hide(); break;
             case WidgetAction::Lock: prefs.locked = !prefs.locked; window->Configure(prefs); break;
-            case WidgetAction::Liquid: prefs.frosted = false; window->Configure(prefs); break;
+            case WidgetAction::Liquid: prefs.gaussian = false; prefs.frosted = false; window->Configure(prefs); break;
             case WidgetAction::Frosted: prefs.frosted = true; window->Configure(prefs); break;
             case WidgetAction::Reset:
                 prefs = widget::Defaults(MusicDesktopControls::Limits);

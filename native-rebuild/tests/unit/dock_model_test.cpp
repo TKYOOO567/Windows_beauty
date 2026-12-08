@@ -22,6 +22,14 @@ int main() {
     Check(Decode(R"({"version":1,"enabled":false,"frosted":false,"pinned":[],"added":[]})",
                  defaultReflection, key) && defaultReflection.reflectionTransparency == 50,
           "missing reflection transparency uses the new default");
+    Check(!defaultReflection.gaussian, "old Dock preferences keep their original material");
+    Preferences gaussian, restoredGaussian;
+    gaussian.gaussian = true;
+    std::string gaussianText;
+    Check(Encode(gaussian, gaussianText) && Decode(gaussianText, restoredGaussian, key) && restoredGaussian.gaussian,
+          "Dock Gaussian glass survives a preferences round trip");
+    Check(lume::ui::ParsePageCommand(L"v1|dock|material|gaussian-glass") == lume::ui::PageCommand::DockGaussianGlass,
+          "manager material command reaches the Dock");
     Check(Decode(R"({"version":1,"enabled":false,"frosted":false,"pinned":[],"added":[],"reflectionTransparency":18})",
                  savedReflection, key) && savedReflection.reflectionTransparency == 18,
           "explicitly saved reflection transparency remains unchanged");

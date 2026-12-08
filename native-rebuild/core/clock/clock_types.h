@@ -15,6 +15,7 @@ constexpr std::size_t kStyleCount = 12;
 constexpr int kMaterialNone = 0;
 constexpr int kMaterialLiquid = 1;
 constexpr int kMaterialFrosted = 2;
+constexpr int kMaterialGaussian = 3;
 struct Appearance {
     int x = 789;
     int y = 348;
@@ -42,7 +43,7 @@ constexpr bool ShowsSeconds(Style style) {
         style == Style::AnalogClassic || style == Style::AnalogMinimal || style == Style::AnalogSquare;
 }
 constexpr bool ValidMaterial(Style style, int material) {
-    return Index(style) < kStyleCount && material >= kMaterialNone && material <= kMaterialFrosted;
+    return Index(style) < kStyleCount && material >= kMaterialNone && material <= kMaterialGaussian;
 }
 inline bool ValidStyle(std::string_view value) {
     return value == "welfare" || value == "mond" || value == "insideDream" || value == "sevenSegment" ||
@@ -78,6 +79,6 @@ inline bool ValidAppearance(const Appearance& value) {
     return value.x >= -32768 && value.x <= 32767 && value.y >= -32768 && value.y <= 32767 &&
         value.scale >= 50 && value.scale <= 300 && value.scale % 10 == 0 &&
         value.color >= 0 && value.color <= 0xffffff && value.alpha >= 0 && value.alpha <= 255 &&
-        value.material >= kMaterialNone && value.material <= kMaterialFrosted;
+        value.material >= kMaterialNone && value.material <= kMaterialGaussian;
 }
 }  // namespace lume::clock

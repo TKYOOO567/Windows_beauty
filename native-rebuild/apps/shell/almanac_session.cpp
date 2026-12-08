@@ -31,7 +31,7 @@ struct AlmanacSession::Impl {
         },lume::platform::windows::glass_scope::Almanac),L"新建黄历")){}
     ~Impl(){Shutdown();}
     std::wstring State(bool applied=false,bool saved=false)const {
-        return widget_session::StateJson({"almanac",prefs.enabled,Running(),prefs.locked,prefs.transparent?"none":prefs.frosted?"frosted-glass":"liquid-glass",window.MaterialState(),loaded.state,error,prefs.width,prefs.height,applied,saved});
+        return widget_session::StateJson({"almanac",prefs.enabled,Running(),prefs.locked,widget::MaterialName(prefs),window.MaterialState(),loaded.state,error,prefs.width,prefs.height,applied,saved},prefs.textColor);
     }
     bool Running()const{return window.Handle()!=nullptr&&timer;}
     // Re-evaluate local civil time at least hourly, including DST changes. No
@@ -80,6 +80,10 @@ struct AlmanacSession::Impl {
         }
         prefs=next;loaded.state=widget::LoadState::Loaded;error.clear();applying=false;return true;
     }
+    std::wstring SetTextColor(int rgb) {
+        auto next=prefs;next.textColor=rgb;
+        const bool saved=Apply(next);return State(true,saved);
+    }
     std::optional<std::wstring> HandlePage(ui::PageCommand command){
         if(stopped||applying)return {};
         if(command==ui::PageCommand::Ready)return State();
@@ -87,9 +91,10 @@ struct AlmanacSession::Impl {
         switch(command){
             case ui::PageCommand::AlmanacEnable:next.enabled=true;break;
             case ui::PageCommand::AlmanacDisable:next.enabled=false;break;
-            case ui::PageCommand::AlmanacLiquidGlass:next.frosted=false;next.transparent=false;break;
-            case ui::PageCommand::AlmanacFrostedGlass:next.frosted=true;next.transparent=false;break;
-            case ui::PageCommand::AlmanacMaterialNone:next.frosted=false;next.transparent=true;break;
+            case ui::PageCommand::AlmanacLiquidGlass:next.gaussian=false;next.frosted=false;next.transparent=false;break;
+            case ui::PageCommand::AlmanacFrostedGlass:next.gaussian=false;next.frosted=true;next.transparent=false;break;
+            case ui::PageCommand::AlmanacGaussianGlass:next.gaussian=true;next.frosted=false;next.transparent=false;break;
+            case ui::PageCommand::AlmanacMaterialNone:next.gaussian=false;next.frosted=false;next.transparent=true;break;
             case ui::PageCommand::AlmanacReset:next=widget::Defaults(Limits);next.enabled=prefs.enabled;break;
             default:return {};
         }
@@ -161,6 +166,7 @@ void AlmanacSession::SetMaterialSelectionHandler(MaterialSelectionHandler handle
 void AlmanacSession::SetCreateHandler(std::function<void()> handler){impl_->create=std::move(handler);}
 void AlmanacSession::SetGlassScope(uint32_t scope){impl_->window.SetGlassScope(scope);}
 std::optional<std::wstring> AlmanacSession::HandlePage(ui::PageCommand command){return impl_->HandlePage(command);}
+std::wstring AlmanacSession::SetTextColor(int rgb){return impl_->SetTextColor(rgb);}
 std::wstring AlmanacSession::State()const{return impl_->State();}
 void AlmanacSession::Shutdown(){impl_->Shutdown();}
 bool AlmanacSession::Running()const{return impl_->Running();}

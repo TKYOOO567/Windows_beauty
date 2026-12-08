@@ -584,6 +584,7 @@ struct DesktopApplication::State {
         window.ConfigureThreadWake(lume::window_ids::ShellWakeMessage,[this]{DrainPendingWork();});
         window.ConfigureApplicationCommands([this](std::wstring_view message){
             if(exiting)return;
+            if(HandleComponentTextColor(message))return;
             if(const auto report=ParseDiagnosticReportCommand(message)) {
                 if(report->action=="open-logs")OpenLogFolder();
                 else if(report->action=="open-help")
@@ -1298,10 +1299,39 @@ struct DesktopApplication::State {
         case TrayAction::ExportDiagnostics:CreateReport({});break;
         case TrayAction::Open:Open(ManagerPage::Home);break;}
     }
+    bool HandleComponentTextColor(std::wstring_view message) {
+        if(message.size()>256||message.find(L"component-text")==std::wstring_view::npos)return false;
+        using Json=nlohmann::json;
+        const auto body=Json::parse(message.begin(),message.end(),nullptr,false);
+        if(!body.is_object()||body.size()!=5||!body.contains("scope")||body["scope"]!="component-text")return false;
+        if(!body.contains("version")||!body["version"].is_number_integer()||body["version"]!=1||
+           !body.contains("action")||body["action"]!="set"||!body.contains("target")||!body["target"].is_string()||
+           !body.contains("color")||!body["color"].is_number_integer())return true;
+        const auto& value=body["color"];
+        if(value.is_number_unsigned()&&value.get<std::uint64_t>()>0xffffff)return true;
+        const auto color=value.get<std::int64_t>();
+        if(color < -1 || color > 0xffffff)return true;
+        const auto& target=body["target"].get_ref<const std::string&>();
+        const auto rgb=static_cast<int>(color);
+        if(target=="performance")Post(performance.SetTextColor(rgb));
+        else if(target=="almanac")Post(almanac.SetTextColor(rgb));
+        else if(target=="weather")Post(weather.SetTextColor(rgb));
+        else if(target=="todayTodo")Post(todayTodo.SetTextColor(rgb));
+        else if(target=="pomodoro")Post(pomodoro.SetTextColor(rgb));
+        else if(target=="countdown")Post(countdown.SetTextColor(rgb));
+        else if(target=="moments")Post(moments.SetTextColor(rgb));
+        else if(target=="organizer")Post(organizer.SetTextColor(rgb));
+        else if(target=="musicDesktop")Post(musicDesktop.SetTextColor(rgb));
+        else if(target=="dynamicIsland")Post(dynamicIsland.SetTextColor(rgb));
+        else if(target=="radial")Post(radial.SetTextColor(rgb));
+        else if(target=="notes")Post(notes.SetTextColor(rgb));
+        else return true;
+        Wake();return true;
+    }
     void Dispatch(ui::PageCommand command,bool permissionChecked=false,HWND source=nullptr){
         if(exiting)return;
         if(!permissionChecked&&materialPermission.Defer(command,source?source:window.Handle(),thread,options.verification,source))return;
-        if(source&&(command==ui::PageCommand::TodayTodoLiquidGlass||command==ui::PageCommand::TodayTodoFrostedGlass||command==ui::PageCommand::TodayTodoSolid||command==ui::PageCommand::TodayTodoMaterialNone)){
+        if(source&&(command==ui::PageCommand::TodayTodoLiquidGlass||command==ui::PageCommand::TodayTodoFrostedGlass||command==ui::PageCommand::TodayTodoGaussianGlass||command==ui::PageCommand::TodayTodoSolid||command==ui::PageCommand::TodayTodoMaterialNone)){
             if(const auto message=todayTodo.HandleMaterialSelection(command,source)){Post(*message);Wake();}
             return;
         }
@@ -1310,6 +1340,12 @@ struct DesktopApplication::State {
             if(!exiting)Navigate();
             if(!exiting)updateNotifications.RetryPresentation();
             return;
+        }
+        if(command==ui::PageCommand::MusicDesktopLiquidGlass||command==ui::PageCommand::MusicDesktopFrostedGlass||
+           command==ui::PageCommand::MusicDesktopGaussianGlass) {
+            Post(musicDesktop.SetMaterial(command==ui::PageCommand::MusicDesktopGaussianGlass,
+                                       command==ui::PageCommand::MusicDesktopFrostedGlass));
+            Wake();return;
         }
         if(command==ui::PageCommand::PerformanceResourceSnapshot) {
             Post(resources::EncodeResourceSnapshot(resources::SampleProcessTree(GetCurrentProcessId())));

@@ -15,6 +15,7 @@ namespace lume::platform::windows {
 // uniformly; 100 is the standard size.
 struct DockAppearance {
     bool frosted = false;
+    bool gaussian = false;
     bool transparent = false;  // no glass: only the icons are drawn
     bool reflection = false;   // mirrored, fading icons below the row
     int reflectionRatio = dock::DefaultReflectionRatio;
